@@ -11,8 +11,16 @@ import {
   MINIMAL_TYPE,
 } from "./const.js";
 import { DomoThermostatDialog } from "./dialog/more-info-dialog.js";
+import { CRONO_FEATURE_TYPE, DomoCronoFeature } from "./features/crono-feature.js";
+import { DomoFanFeature, FAN_FEATURE_TYPE } from "./features/fan-feature.js";
 import { DomoFeatureButton } from "./features/feature-button.js";
 import { DomoFeatureSelect } from "./features/feature-select.js";
+import { DomoFeaturesEditor } from "./features/features-editor.js";
+import { DomoModesFeature, MODES_FEATURE_TYPE } from "./features/modes-feature.js";
+import {
+  DomoMosaicButtonsFeature,
+  MOSAIC_BUTTONS_FEATURE_TYPE,
+} from "./features/mosaic-buttons-feature.js";
 import { DomoMinimalCard } from "./minimal-card.js";
 import { DomoMinimalCardEditor } from "./minimal-card-editor.js";
 import { DomoCopyDialog } from "./program/copy-dialog.js";
@@ -35,6 +43,11 @@ const ELEMENTS = [
   ["domo-copy-dialog", DomoCopyDialog],
   ["domo-day-dialog", DomoDayDialog],
   ["domo-thermostat-dialog", DomoThermostatDialog],
+  [MODES_FEATURE_TYPE, DomoModesFeature],
+  [CRONO_FEATURE_TYPE, DomoCronoFeature],
+  [FAN_FEATURE_TYPE, DomoFanFeature],
+  [MOSAIC_BUTTONS_FEATURE_TYPE, DomoMosaicButtonsFeature],
+  ["domo-features-editor", DomoFeaturesEditor],
   [EDITOR_TYPE, DomoThermostatCardEditor],
   [MINIMAL_EDITOR_TYPE, DomoMinimalCardEditor],
   [CARD_TYPE, DomoThermostatCard],
@@ -49,8 +62,8 @@ const CARDS = [
   ],
   [
     MINIMAL_TYPE,
-    "Domo Thermostat Minimal",
-    "Replica della tile card nativa con modalità, Jolly e icone finestra/presenza.",
+    "Domo Thermostat Mosaico",
+    "Replica della card Mosaico nativa con caratteristiche (pulsanti modalità, ventilatore, temperatura), Jolly e icone finestra/presenza.",
   ],
 ];
 

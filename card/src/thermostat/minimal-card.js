@@ -1,10 +1,19 @@
-// Card "minimal": replica della tile card nativa con la funzione "modalità del termostato"
+// Card "Mosaico": replica della tile card nativa con la funzione "modalità del termostato"
 // (pulsanti con sola icona), più il pulsante Jolly dopo Automatico e le icone rosse
 // di finestra aperta / persona assente. Toccando la card si apre la vista estesa.
+// Come nella tile card nativa: disposizione del contenuto orizzontale o verticale, caratteristiche
+// (funzionalità) sotto o in linea, e senza caratteristiche la card si restringe a una sola riga.
+// Caratteristiche disponibili: la nostra riga di pulsanti (Jolly si può escludere con
+// show_jolly), il ventilatore e la temperatura target native.
 
 import { LitElement, css, html, nothing } from "lit";
 
-import { DEFAULT_STEP_MINUTES, JOLLY_COLOR, HVAC_ICONS, MINIMAL_EDITOR_TYPE, MINIMAL_TYPE, STEP_MINUTES } from "./const.js";
+import {
+  DEFAULT_STEP_MINUTES,
+  MINIMAL_EDITOR_TYPE,
+  MINIMAL_TYPE,
+  STEP_MINUTES,
+} from "./const.js";
 import {
   ACTION_BADGE_ICONS,
   actionColor,
@@ -13,31 +22,19 @@ import {
   ensureHaElements,
   entityNotFoundText,
 } from "./ha-helpers.js";
-import { currentMode, isJolly, modeService, supportsJolly } from "./hvac.js";
+import { computeFeatureLayout, computeFeatureRows } from "./features/feature-layout.js";
+import {
+  MOSAIC_BUTTONS_FEATURE_TYPE,
+  mosaicModes,
+} from "./features/mosaic-buttons-feature.js";
+import { currentMode } from "./hvac.js";
+import { modeColor } from "./mode-colors.js";
 import { statusFlags } from "./status-icons.js";
 import "./status-icons.js";
 import "./dialog/more-info-dialog.js";
 import "./minimal-card-editor.js";
 
-// Ordine dei pulsanti come nella card nativa (da spento ad automatico); Jolly per ultimo.
-const MODE_ORDER = ["off", "fan_only", "dry", "cool", "heat", "heat_cool", "auto"];
-
-// Colori fissi per modalità: automatico verde, Jolly giallo, riscaldamento arancio,
-// raffrescamento blu, spento grigio.
-const MODE_COLORS = {
-  auto: "var(--state-climate-auto-color, #4caf50)",
-  heat_cool: "var(--state-climate-heat_cool-color, #4caf50)",
-  heat: "var(--state-climate-heat-color, #ff8100)",
-  cool: "var(--state-climate-cool-color, #2b9af9)",
-  dry: "var(--state-climate-dry-color, #efbd07)",
-  fan_only: "var(--state-climate-fan_only-color, #8ac24a)",
-  off: "var(--state-climate-off-color, var(--state-inactive-color, #9e9e9e))",
-};
-
-const modeColor = (mode) =>
-  mode === "jolly"
-    ? JOLLY_COLOR
-    : MODE_COLORS[mode] || "var(--state-climate-active-color, var(--state-active-color))";
+const BUTTONS_FEATURE = `custom:${MOSAIC_BUTTONS_FEATURE_TYPE}`;
 
 // Il badge si mostra solo se il termostato è raggiungibile.
 const unavailableOrNone = (st) => st.state === "unavailable" || st.state === "unknown";
@@ -64,6 +61,9 @@ export class DomoMinimalCard extends LitElement {
     .background {
       position: absolute;
       inset: 0;
+      margin: calc(-1 * var(--ha-card-border-width, 1px));
+      border-radius: var(--ha-card-border-radius, var(--ha-border-radius-lg, 12px));
+      overflow: hidden;
       cursor: pointer;
       transition: background-color 180ms ease-in-out;
     }
@@ -72,18 +72,40 @@ export class DomoMinimalCard extends LitElement {
     }
     .container {
       position: relative;
+      margin: calc(-1 * var(--ha-card-border-width, 1px));
       display: flex;
       flex-direction: column;
       flex: 1;
       pointer-events: none;
     }
     .content {
+      position: relative;
       display: flex;
       align-items: center;
       gap: 10px;
-      padding: 10px;
+      padding: 0 10px;
+      min-height: var(--row-height, 56px);
       min-width: 0;
       box-sizing: border-box;
+    }
+    .content.vertical {
+      flex-direction: column;
+      text-align: center;
+      justify-content: center;
+      padding: 10px var(--ha-space-2, 8px);
+    }
+    .content.vertical .info {
+      flex: none;
+      width: 100%;
+      align-items: center;
+    }
+    .content.vertical .info > * {
+      max-width: 100%;
+    }
+    .content.vertical domo-status-icons {
+      position: absolute;
+      top: 8px;
+      right: 8px;
     }
     .icon {
       position: relative;
@@ -93,6 +115,7 @@ export class DomoMinimalCard extends LitElement {
       justify-content: center;
       width: 36px;
       height: 36px;
+      border-radius: var(--ha-tile-icon-border-radius, var(--ha-border-radius-pill, 9999px));
     }
     .icon ha-state-icon {
       position: relative;
@@ -125,68 +148,59 @@ export class DomoMinimalCard extends LitElement {
       display: flex;
       flex-direction: column;
       justify-content: center;
-      line-height: var(--ha-line-height-condensed, 1.2);
     }
     .primary,
     .secondary {
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
-      font-size: var(--ha-font-size-m, 14px);
     }
     .primary {
+      font-size: var(--ha-font-size-m, 14px);
       font-weight: var(--ha-font-weight-medium, 500);
+      line-height: var(--ha-line-height-normal, 1.5);
+      letter-spacing: 0.1px;
       color: var(--primary-text-color);
     }
     .secondary {
-      color: var(--secondary-text-color);
+      font-size: var(--ha-font-size-s, 12px);
+      font-weight: var(--ha-font-weight-normal, 400);
+      line-height: var(--ha-line-height-condensed, 1.2);
+      letter-spacing: 0.4px;
+      color: var(--primary-text-color);
     }
     domo-status-icons {
       flex: none;
     }
-    .features {
-      padding: 0 12px 12px 12px;
+    .row {
+      display: flex;
+      flex-direction: column;
+      flex: 1;
+      min-width: 0;
+    }
+    .container.inline .row {
+      flex-direction: row;
+    }
+    hui-card-features {
+      --feature-color: var(--tile-color);
       pointer-events: auto;
     }
-    .modes {
-      position: relative;
-      display: flex;
-      height: var(--feature-height, 42px);
-      border-radius: var(--feature-border-radius, 12px);
-      overflow: hidden;
+    .features {
+      padding: 0 12px 12px 12px;
     }
-    .modes::before {
-      content: "";
-      position: absolute;
-      inset: 0;
-      background: var(--disabled-color);
-      opacity: 0.2;
-    }
-    .modes button {
-      position: relative;
+    .container.inline .content {
       flex: 1;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      border: 0;
-      padding: 0;
-      background: none;
-      color: var(--secondary-text-color);
-      cursor: pointer;
-      border-radius: var(--feature-border-radius, 12px);
-      -webkit-tap-highlight-color: transparent;
     }
-    .modes button[disabled] {
-      cursor: default;
-      opacity: 0.5;
+    .features-inline {
+      flex: none;
+      align-self: center;
+      width: calc(50% - 12px);
+      --feature-columns: 2;
+      --feature-height: 36px;
+      padding: 0 12px 0 0;
     }
-    .modes button.sel {
-      background: var(--btn-color);
-      color: var(--white-color, #fff);
-    }
-    .modes ha-icon {
-      --mdc-icon-size: 24px;
-      display: flex;
+    .container.inline.has-features-below .features {
+      --ha-card-feature-column-gap: 24px;
     }
   `;
 
@@ -204,7 +218,11 @@ export class DomoMinimalCard extends LitElement {
     const found =
       pool.find((id) => id.startsWith("climate.")) ||
       Object.keys(hass?.states || {}).find((id) => id.startsWith("climate."));
-    return { type: `custom:${MINIMAL_TYPE}`, entity: found || "" };
+    return {
+      type: `custom:${MINIMAL_TYPE}`,
+      entity: found || "",
+      features: [{ type: BUTTONS_FEATURE }],
+    };
   }
 
   setConfig(config) {
@@ -212,19 +230,67 @@ export class DomoMinimalCard extends LitElement {
       throw new Error("Specify an entity from within the climate domain");
     }
     const step = Number(config.step_minutes);
+    // Senza "features" resta la riga di pulsanti (come prima delle caratteristiche).
+    // Alla riga di pulsanti si passa l'impostazione show_jolly.
+    const flags = { show_jolly: config.show_jolly !== false };
+    const raw = Array.isArray(config.features) ? config.features : [{ type: BUTTONS_FEATURE }];
+    this._features = raw.map((f) => (f.type === BUTTONS_FEATURE ? { ...f, ...flags } : f));
+    this._layoutSig = undefined;
+    this._featureContext = { entity_id: config.entity };
     this._config = {
       ...config,
       show_jolly: config.show_jolly !== false,
+      vertical: Boolean(config.vertical),
       step_minutes: STEP_MINUTES.includes(step) ? step : DEFAULT_STEP_MINUTES,
     };
   }
 
+  _featurePosition() {
+    if (this._config.vertical) return "bottom";
+    return this._config.features_position || "bottom";
+  }
+
+  // Caratteristiche da mostrare: la riga di pulsanti sparisce se non ha pulsanti.
+  _visibleFeatures(st) {
+    return (this._features || []).filter(
+      (f) => f.type !== BUTTONS_FEATURE || !st || mosaicModes(st, f).length > 0
+    );
+  }
+
+  // Disposizione (in linea / sotto), ricalcolata solo se cambia qualcosa.
+  _layout(st) {
+    const visible = this._visibleFeatures(st);
+    const position = this._featurePosition();
+    const sig = `${visible.map((f) => this._features.indexOf(f)).join(",")}|${position}`;
+    if (this._layoutSig !== sig || !this._layoutCache) {
+      this._layoutSig = sig;
+      this._layoutCache = computeFeatureLayout(visible, position);
+    }
+    return this._layoutCache;
+  }
+
+  _featureRows() {
+    const st = this.hass?.states?.[this._config?.entity];
+    return computeFeatureRows(this._visibleFeatures(st), this._featurePosition());
+  }
+
   getCardSize() {
-    return 2;
+    return 1 + (this._config?.vertical ? 1 : 0) + this._featureRows();
   }
 
   getGridOptions() {
-    return { columns: 6, rows: 2, min_columns: 3, min_rows: 2 };
+    const st = this.hass?.states?.[this._config?.entity];
+    let rows = 1;
+    let minColumns = 6;
+    if (this._config && this._visibleFeatures(st).length) {
+      if (this._featurePosition() === "inline") minColumns = 12;
+      rows += this._featureRows();
+    }
+    if (this._config?.vertical) {
+      rows++;
+      minColumns = 3;
+    }
+    return { columns: 6, rows, min_columns: minColumns, min_rows: rows };
   }
 
   connectedCallback() {
@@ -246,28 +312,6 @@ export class DomoMinimalCard extends LitElement {
         applyThemeOnElement(this, this.hass.themes, this._config.theme);
       }
     }
-  }
-
-  _modes(st) {
-    const rank = (m) => {
-      const i = MODE_ORDER.indexOf(m);
-      return i === -1 ? -1 : i;
-    };
-    const modes = [...(st.attributes.hvac_modes || [])].sort((a, b) => rank(a) - rank(b));
-    if (this._config.show_jolly && supportsJolly(st)) modes.push("jolly");
-    return modes;
-  }
-
-  _pick(mode) {
-    this.hass.callService(...modeService(this._config.entity, mode)).catch((err) => {
-      this.dispatchEvent(
-        new CustomEvent("hass-notification", {
-          detail: { message: (err && err.message) || String(err) },
-          bubbles: true,
-          composed: true,
-        })
-      );
-    });
   }
 
   _secondary(st) {
@@ -294,6 +338,7 @@ export class DomoMinimalCard extends LitElement {
     const badgeIcon = unavailableOrNone(st) ? null : ACTION_BADGE_ICONS[action];
     const current = currentMode(st);
     const unavailable = st.state === "unavailable";
+    const layout = this._layout(st);
     // L'icona ha il colore della modalità impostata (Jolly giallo).
     const color = unavailable
       ? "var(--state-unavailable-color)"
@@ -310,8 +355,14 @@ export class DomoMinimalCard extends LitElement {
             if (ev.key === "Enter" || ev.key === " ") this._dialogOpen = true;
           }}
         ></div>
-        <div class="container">
-          <div class="content">
+        <div
+          class="container ${layout.inline.length ? "inline" : ""} ${layout.inline.length &&
+          layout.below.length
+            ? "has-features-below"
+            : ""}"
+        >
+          <div class="row">
+          <div class="content ${this._config.vertical ? "vertical" : ""}">
             <div class="icon">
               <ha-state-icon .hass=${this.hass} .stateObj=${st}></ha-state-icon>
               ${badgeIcon
@@ -329,21 +380,26 @@ export class DomoMinimalCard extends LitElement {
               ?absent=${flags.absent}
             ></domo-status-icons>
           </div>
-          <div class="features">
-            <div class="modes">
-              ${this._modes(st).map(
-                (mode) => html`<button
-                  class=${mode === current ? "sel" : ""}
-                  style="--btn-color: ${modeColor(mode)}"
-                  ?disabled=${unavailable}
-                  aria-label=${mode}
-                  @click=${() => this._pick(mode)}
-                >
-                  <ha-icon .icon=${HVAC_ICONS[mode] || "mdi:thermostat"}></ha-icon>
-                </button>`
-              )}
-            </div>
+          ${layout.inline.length
+            ? html`<hui-card-features
+                class="features-inline"
+                .hass=${this.hass}
+                .context=${this._featureContext}
+                .color=${this._config.color}
+                .features=${layout.inline}
+              ></hui-card-features>`
+            : nothing}
           </div>
+          ${layout.below.length
+            ? html`<hui-card-features
+                class="features"
+                .columns=${layout.columns}
+                .hass=${this.hass}
+                .context=${this._featureContext}
+                .color=${this._config.color}
+                .features=${layout.below}
+              ></hui-card-features>`
+            : nothing}
         </div>
         ${this._dialogOpen
           ? html`<domo-thermostat-dialog

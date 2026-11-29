@@ -72,6 +72,7 @@ export async function ensureHaElements(entityId) {
   const required = [
     "ha-card",
     "ha-icon-button",
+    "hui-card-features",
     CLIMATE_CONTROL,
     WATER_HEATER_CONTROL,
   ];
@@ -90,6 +91,25 @@ export async function ensureHaElements(entityId) {
     Promise.all(missing().map((n) => customElements.whenDefined(n))),
     timeout,
   ]);
+}
+
+// L'editor delle caratteristiche di Home Assistant viene caricato solo quando serve: lo si
+// carica aprendo l'editor della card termostato nativa (che lo usa), con attesa limitata.
+export async function ensureFeaturesEditor() {
+  if (customElements.get("hui-card-features-editor")) return;
+  try {
+    const helpers = await window.loadCardHelpers?.();
+    if (!customElements.get("hui-thermostat-card")) {
+      helpers?.createCardElement({ type: "thermostat", entity: "" });
+    }
+    const timeout = new Promise((resolve) => setTimeout(resolve, 5000));
+    await Promise.race([customElements.whenDefined("hui-thermostat-card"), timeout]);
+    await customElements.get("hui-thermostat-card")?.getConfigElement?.();
+  } catch (_err) {
+    /* si prosegue: sotto c'è l'attesa con limite di tempo */
+  }
+  const timeout = new Promise((resolve) => setTimeout(resolve, 5000));
+  await Promise.race([customElements.whenDefined("hui-card-features-editor"), timeout]);
 }
 
 // Colora di giallo SOLO la ghiera del quadrante nativo (alone e scritte restano del colore ufficiale).

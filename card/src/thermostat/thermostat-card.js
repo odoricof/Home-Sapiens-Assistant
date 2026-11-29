@@ -25,12 +25,21 @@ import {
   placeStatusIcons,
   stateColorCss,
 } from "./ha-helpers.js";
+import { CRONO_FEATURE_TYPE, supportsCrono } from "./features/crono-feature.js";
+import { FAN_FEATURE_TYPE, fanVisible } from "./features/fan-feature.js";
+import { MODES_FEATURE_TYPE } from "./features/modes-feature.js";
 import { isJolly } from "./hvac.js";
 import { cardStyles } from "./styles.js";
 import "./dialog/more-info-dialog.js";
 import { statusFlags } from "./status-icons.js";
 import "./status-icons.js";
 import "./thermostat-card-editor.js";
+
+// I nostri tre pulsanti (modalità, Crono, Fan) si dispongono come nella vista estesa:
+// in una sola riga, centrati e tutti della stessa larghezza.
+const OWN_FEATURE_TYPES = [MODES_FEATURE_TYPE, CRONO_FEATURE_TYPE, FAN_FEATURE_TYPE].map(
+  (type) => `custom:${type}`
+);
 
 export class DomoThermostatCard extends LitElement {
   static properties = {
@@ -40,6 +49,7 @@ export class DomoThermostatCard extends LitElement {
     _controlMaxWidth: { state: true },
     _ready: { state: true },
     _dialogOpen: { state: true },
+    _dialogProgram: { state: true },
   };
 
   static styles = cardStyles;
@@ -62,6 +72,7 @@ export class DomoThermostatCard extends LitElement {
     this._featureContext = {};
     this._ready = false;
     this._dialogOpen = false;
+    this._dialogProgram = false;
     this._resizeObserver = new ResizeObserver(() => this._measure());
   }
 
@@ -87,13 +98,50 @@ export class DomoThermostatCard extends LitElement {
     this._featureContext = { entity_id: config.entity };
   }
 
+  // Pulsanti "nostri": una riga sola, come nella vista estesa.
+  _renderOwnFeatures() {
+    const entityId = this._config.entity;
+    const st = this.hass.states[entityId];
+    if (!st) return nothing;
+    const buttons = (this._config.features || [])
+      .map((f) => f.type)
+      .filter((type, index, all) => OWN_FEATURE_TYPES.includes(type) && all.indexOf(type) === index)
+      .map((type) => {
+        if (type === `custom:${MODES_FEATURE_TYPE}`) {
+          return html`<domo-thermostat-modes-feature
+            .hass=${this.hass}
+            .context=${this._featureContext}
+          ></domo-thermostat-modes-feature>`;
+        }
+        if (type === `custom:${CRONO_FEATURE_TYPE}`) {
+          return supportsCrono(this.hass, this._featureContext)
+            ? html`<domo-thermostat-crono-feature
+                .hass=${this.hass}
+                .context=${this._featureContext}
+              ></domo-thermostat-crono-feature>`
+            : nothing;
+        }
+        return fanVisible(st)
+          ? html`<domo-thermostat-fan-feature
+              .hass=${this.hass}
+              .context=${this._featureContext}
+            ></domo-thermostat-fan-feature>`
+          : nothing;
+      });
+    if (!buttons.length) return nothing;
+    return html`<div class="chips">${buttons}</div>`;
+  }
+
   getGridOptions() {
     const columns = 12;
     let rows = 5;
     let min_rows = 2;
     const min_columns = 6;
-    if (this._config?.features?.length) {
-      const featureHeight = Math.ceil((this._config.features.length * 2) / 3);
+    const features = this._config?.features || [];
+    const ownCount = features.filter((f) => OWN_FEATURE_TYPES.includes(f.type)).length;
+    const rowCount = features.length - ownCount + (ownCount ? 1 : 0);
+    if (rowCount) {
+      const featureHeight = Math.ceil((rowCount * 2) / 3);
       rows += featureHeight;
       min_rows += featureHeight;
     }
@@ -114,6 +162,7 @@ export class DomoThermostatCard extends LitElement {
     super.disconnectedCallback();
     this._resizeObserver.disconnect();
     this._dialogOpen = false;
+    this._dialogProgram = false;
   }
 
   // Equivalente del ResizeController nativo: limita la larghezza del quadrante
@@ -140,10 +189,19 @@ export class DomoThermostatCard extends LitElement {
   // Tre puntini: per i termostati si apre la vista estesa; per lo scaldabagno la finestra standard.
   _handleMoreInfo() {
     if (computeDomain(this._config.entity) === "climate") {
+      this._dialogProgram = false;
       this._dialogOpen = true;
     } else {
       fireEvent(this, "hass-more-info", { entityId: this._config.entity });
     }
+  }
+
+  // Pulsante "Crono" tra le caratteristiche: apre la vista estesa direttamente sul programma.
+  _handleOpenProgram(ev) {
+    ev.preventDefault();
+    ev.stopPropagation();
+    this._dialogProgram = true;
+    this._dialogOpen = true;
   }
 
   updated(changedProps) {
@@ -169,6 +227,9 @@ export class DomoThermostatCard extends LitElement {
   }
 
   render() {
+    const otherFeatures = (this._config?.features || []).filter(
+      (f) => !OWN_FEATURE_TYPES.includes(f.type)
+    );
     if (!this.hass || !this._config) return nothing;
 
     const stateObj = this.hass.states[this._config.entity];
@@ -192,7 +253,7 @@ export class DomoThermostatCard extends LitElement {
     const flags = domain === "climate" ? statusFlags(stateObj) : {};
 
     return html`
-      <ha-card>
+      <ha-card @domo-open-program=${this._handleOpenProgram}>
         <p class="title">${name}</p>
         <div class="container">
           ${domain === "water_heater"
@@ -225,12 +286,13 @@ export class DomoThermostatCard extends LitElement {
           @click=${this._handleMoreInfo}
           tabindex="0"
         ></ha-icon-button>
-        ${this._config.features?.length
+        ${this._renderOwnFeatures()}
+        ${otherFeatures.length
           ? html`<hui-card-features
               style=${styleMap({ "--feature-color": color })}
               .hass=${this.hass}
               .context=${this._featureContext}
-              .features=${this._config.features}
+              .features=${otherFeatures}
             ></hui-card-features>`
           : nothing}
         ${this._dialogOpen
@@ -238,8 +300,10 @@ export class DomoThermostatCard extends LitElement {
               .hass=${this.hass}
               entity-id=${this._config.entity}
               step-minutes=${this._config.step_minutes}
+              ?open-program=${this._dialogProgram}
               @closed=${() => {
                 this._dialogOpen = false;
+                this._dialogProgram = false;
               }}
             ></domo-thermostat-dialog>`
           : nothing}

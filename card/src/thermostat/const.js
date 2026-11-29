@@ -53,3 +53,7 @@ export const FAN_ICONS = {
   medium: "mdi:fan-speed-2",
   high: "mdi:fan-speed-3",
 };
+
+// Ordine dei pulsanti della card Mosaico, come nella card nativa (da spento ad automatico);
+// Jolly viene per ultimo.
+export const MINIMAL_MODE_ORDER = ["off", "fan_only", "dry", "cool", "heat", "heat_cool", "auto"];

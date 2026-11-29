@@ -10,6 +10,17 @@
 ---
 # CHANGELOG:
 
+## [2.3.1] - 2026-11-29
+
+### ✨ Improvements
+
+**Completamento della card Domo Thermostat Mosaico (ex minimal)** 
+- Aggiunto il menu "Caratteristiche" con "Aggiungi funzionalità". Le funzionalità disponibili sono:
+  - Pulsanti modalità: la nostra riga di pulsanti (Auto, Jolly, Man, Off);
+  - Modalità ventilatore climatico;
+  - Temperatura di destinazione.
+- Compatibilità: le card già in dashboard create prima delle caratteristiche continuano a mostrare la riga di pulsanti finché non modifichi l'elenco. Le card nuove partono con la riga di pulsanti già inserita.
+
 ## [2.3.0] - 2026-11-26
 
 ### 🚀 Features

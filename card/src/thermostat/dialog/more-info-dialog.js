@@ -32,6 +32,7 @@ export class DomoThermostatDialog extends LitElement {
     hass: { attribute: false },
     entityId: { type: String, attribute: "entity-id" },
     stepMinutes: { type: Number, attribute: "step-minutes" },
+    openProgram: { type: Boolean, attribute: "open-program" },
     _program: { state: true },
     _zoom: { state: true },
     _zoomHour: { state: true },
@@ -216,6 +217,7 @@ export class DomoThermostatDialog extends LitElement {
   }
 
   firstUpdated() {
+    if (this.openProgram) this._openProgram();
     this.renderRoot.querySelector("dialog").showModal();
     this._resizeObserver.observe(this.renderRoot.querySelector("dialog"));
   }

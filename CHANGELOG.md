@@ -10,6 +10,17 @@
 ---
 # CHANGELOG:
 
+## [2.3.1] - 2026-11-29
+
+### ✨ Improvements
+
+**Completion of the Domo Thermostat Mosaico card (ex minimal)**
+- Added the "Features" menu with "Add feature". The available features are:
+  - Mode buttons: our row of buttons (Auto, Jolly, Man, Off);
+  - Climate fan modes;
+  - Target temperature.
+- Compatibility: cards already in a dashboard that were created before features existed keep showing the row of buttons until you edit the list. New cards start with the row of buttons already added.
+
 ## [2.3.0] - 2026-11-26
 
 ### 🚀 Features

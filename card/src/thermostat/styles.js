@@ -71,6 +71,24 @@ export const cardStyles = css`
     direction: var(--direction);
   }
 
+  .chips {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: 1fr;
+    justify-content: center;
+    gap: 12px;
+    width: max-content;
+    max-width: 100%;
+    box-sizing: border-box;
+    flex: none;
+    padding: 0 12px 12px 12px;
+  }
+  .chips > * {
+    display: block;
+    width: auto;
+    min-width: 0;
+  }
+
   hui-card-features {
     width: 100%;
     flex: none;
