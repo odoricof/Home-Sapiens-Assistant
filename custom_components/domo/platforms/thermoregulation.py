@@ -18,6 +18,7 @@ https://github.com/odoricof/Home-Sapiens-Assistant/issues
 status: passed
 """
 from __future__ import annotations
+import asyncio
 from datetime import datetime
 import logging
 from typing import Dict, Any, Optional, List
@@ -775,6 +776,65 @@ class DomoThermostat:
         }
 
         await self._gateway.tx_command(payload, resp_command=None)
+        return True
+
+    async def async_set_thermal_setpoints(
+        self,
+        t1: float,
+        t2: float,
+        t3: float,
+        antifreeze: Optional[float] = None,
+    ) -> bool:
+        """Sets t1/t2/t3 (°C) keeping t1 <= t2 <= t3 valid at every single step.
+
+        Values that go up are written first (from t3 down to t1), then the ones
+        that go down (from t1 up to t3). Every step carries the full set of values.
+        """
+        if self._set_point is None:
+            _LOGGER.debug("THERMOSTAT %s: set_point not yet known, command ignored", self.name)
+            return False
+
+        target = {
+            "t1": int(round(t1 * 10)),
+            "t2": int(round(t2 * 10)),
+            "t3": int(round(t3 * 10)),
+            "antifreeze": self._antifreeze if antifreeze is None else int(round(antifreeze * 10)),
+        }
+        if not target["t1"] <= target["t2"] <= target["t3"]:
+            raise ValueError(f"Valori non validi: serve t1 <= t2 <= t3 ({t1}, {t2}, {t3})")
+
+        current = {"t1": self._t1, "t2": self._t2, "t3": self._t3, "antifreeze": self._antifreeze}
+        if any(v is None for v in current.values()) or not self._thermo_algo:
+            _LOGGER.debug(
+                "THERMOSTAT %s: thermal profile not yet complete (%s, thermo_algo=%s), command ignored",
+                self.name, current, self._thermo_algo,
+            )
+            return False
+
+        steps = [k for k in ("t3", "t2", "t1") if target[k] > current[k]]
+        steps += [k for k in ("t1", "t2", "t3") if target[k] < current[k]]
+        if not steps and target["antifreeze"] != current["antifreeze"]:
+            steps = ["antifreeze"]
+
+        working = dict(current)
+        working["antifreeze"] = target["antifreeze"]
+        for index, key in enumerate(steps):
+            if index:
+                await asyncio.sleep(0.5)
+            working[key] = target[key]
+            payload = {
+                "cmd_name": "thermo_zone_config_req",
+                "act_id": self._act_id,
+                "mode": self._mode,
+                "set_point": self._set_point,
+                "extended_infos": 1,
+                "t1": working["t1"],
+                "t2": working["t2"],
+                "t3": working["t3"],
+                "antifreeze": working["antifreeze"],
+                "thermo_algo": self._thermo_algo,
+            }
+            await self._gateway.tx_command(payload, resp_command=None)
         return True
 
     async def async_write_raw_profile(self, profile_id: int, profile_data: str) -> bool:

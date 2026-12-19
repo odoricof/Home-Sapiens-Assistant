@@ -25,6 +25,7 @@ from typing import Any
 
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect, async_dispatcher_send
+from homeassistant.helpers.event import async_track_time_change
 
 from ..const import SIGNAL_UPDATE_ENTITY
 from ..platforms.thermoregulation import get_all_thermostats
@@ -55,6 +56,9 @@ def _current_season_tag() -> str:
 BACKUP_DIR_NAME = "thermo_profile_bk"
 _WEEKDAY_IDS = range(7)
 
+AUTO_BACKUP_HOUR = 3
+AUTO_BACKUP_KEEP = 3
+
 _backup_files_cache: list[str] = []
 
 
@@ -74,6 +78,7 @@ async def async_refresh_backup_files_cache(hass: HomeAssistant) -> None:
         return [f.name for f in files]
 
     _backup_files_cache = await hass.async_add_executor_job(_scan)
+    _ensure_auto_backup_scheduled(hass)
 
 
 def list_backup_files(hass: HomeAssistant) -> list[str]:
@@ -143,12 +148,17 @@ def _build_backup_zones() -> dict[str, Any]:
     return zones
 
 
-async def async_backup_thermal_profiles(hass: HomeAssistant) -> str:
+async def async_backup_thermal_profiles(hass: HomeAssistant, auto: bool = False) -> str:
     """Save a backup of t1/t2/t3 and heating profiles (Mon-Sun) for all
-    thermostats. Returns the created file name."""
+    thermostats. Returns the created file name.
+
+    Manual backups are named YYYYMMDD_thermo_<season>_bk.json and are never
+    deleted; automatic ones are named YYYYMMDD_auto_thermo_<season>_bk.json.
+    """
     zones = _build_backup_zones()
     season_tag = _current_season_tag()
-    filename = f"{datetime.now():%Y%m%d}_thermo_{season_tag}_bk.json"
+    auto_part = "_auto" if auto else ""
+    filename = f"{datetime.now():%Y%m%d}{auto_part}_thermo_{season_tag}_bk.json"
 
     payload = {
         "created_at": datetime.now().isoformat(timespec="seconds"),
@@ -166,6 +176,64 @@ async def async_backup_thermal_profiles(hass: HomeAssistant) -> str:
     await async_refresh_backup_files_cache(hass)
     _LOGGER.info("THERMO BACKUP: saved %s (%d thermostats)", filename, len(zones))
     return filename
+
+
+# ============================================================
+# ===== AUTOMATIC DAILY BACKUP =====
+# ============================================================
+
+def _prune_auto_backups(hass: HomeAssistant, season_tag: str) -> list[str]:
+    """Delete the oldest automatic backups of the season, keeping the newest
+    AUTO_BACKUP_KEEP. Manual backups are never touched."""
+    directory = _backup_dir(hass)
+    if not directory.exists():
+        return []
+    files = sorted(directory.glob(f"*_auto_thermo_{season_tag}_bk.json"), key=lambda p: p.name, reverse=True)
+    removed: list[str] = []
+    for old_file in files[AUTO_BACKUP_KEEP:]:
+        old_file.unlink(missing_ok=True)
+        removed.append(old_file.name)
+    return removed
+
+
+async def async_auto_backup(hass: HomeAssistant) -> str | None:
+    """Create the daily automatic backup and prune the old automatic ones."""
+    if _restore_status == "in_progress":
+        _LOGGER.debug("THERMO AUTO BACKUP: restore in progress, skipped")
+        return None
+
+    thermostats = get_all_thermostats()
+    if not thermostats or any(
+        t.t1_raw is None or t.t2_raw is None or t.t3_raw is None for t in thermostats
+    ):
+        _LOGGER.warning("THERMO AUTO BACKUP: thermostat data not complete yet, skipped")
+        return None
+
+    filename = await async_backup_thermal_profiles(hass, auto=True)
+    removed = await hass.async_add_executor_job(_prune_auto_backups, hass, _current_season_tag())
+    if removed:
+        await async_refresh_backup_files_cache(hass)
+        _LOGGER.info("THERMO AUTO BACKUP: removed old automatic backups: %s", removed)
+    return filename
+
+
+_auto_backup_unsub = None
+
+
+def _ensure_auto_backup_scheduled(hass: HomeAssistant) -> None:
+    """Schedule the daily automatic backup (only once, even if called again)."""
+    global _auto_backup_unsub
+    if _auto_backup_unsub is not None:
+        return
+
+    async def _run(_now) -> None:
+        try:
+            await async_auto_backup(hass)
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.warning("THERMO AUTO BACKUP failed: %s", err)
+
+    _auto_backup_unsub = async_track_time_change(hass, _run, hour=AUTO_BACKUP_HOUR, minute=0, second=0)
+    _LOGGER.debug("THERMO AUTO BACKUP: scheduled daily at %02d:00", AUTO_BACKUP_HOUR)
 
 
 # ============================================================
@@ -236,11 +304,18 @@ async def async_restore_thermal_profiles(hass: HomeAssistant, filename: str) -> 
             pending[act_id_str] = zone_data
             events[act_id_str] = asyncio.Event()
 
-            for key in ("t1", "t2", "t3"):
-                raw_value = zone_data.get(key)
-                if raw_value is None:
-                    continue
-                await thermostat.async_set_thermal_profile_value(key, raw_value / 10.0)
+            setpoints = {
+                key: zone_data.get(key) if zone_data.get(key) is not None else getattr(thermostat, attr)
+                for key, attr in (("t1", "t1_raw"), ("t2", "t2_raw"), ("t3", "t3_raw"))
+            }
+            if all(value is not None for value in setpoints.values()):
+                try:
+                    if not await thermostat.async_set_thermal_setpoints(
+                        setpoints["t1"] / 10.0, setpoints["t2"] / 10.0, setpoints["t3"] / 10.0
+                    ):
+                        _LOGGER.warning("THERMO RESTORE: %s not ready, t1/t2/t3 not written", thermostat.name)
+                except ValueError as err:
+                    _LOGGER.warning("THERMO RESTORE: %s t1/t2/t3 skipped: %s", thermostat.name, err)
 
             for day_id_str, profile_data in zone_data.get("profiles", {}).items():
                 if not profile_data:

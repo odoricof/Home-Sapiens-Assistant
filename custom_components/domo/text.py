@@ -434,7 +434,7 @@ def _loadsctrl_meter_device_info(hass, meter: DomoLoadCtrlMeter, entry_id: str) 
         (DOMAIN, "loadsctrl_root"), entry_id
     )
     if parent_device is not None:
-        device_info["via_device_id"] = parent_device.id
+        device_info.via_device_id = parent_device.id
 
     return device_info
 

@@ -10,6 +10,18 @@
 ---
 # CHANGELOG:
 
+## [2.3.2] - 2026-12-19
+
+### ✨ Improvements
+
+- Nuovo backup automatico giornaliero (ore 03:00) dei profili termici: vengono conservati gli ultimi 3 per stagione, mentre i backup manuali non vengono mai eliminati.
+
+### 🐛 Bug Fixes
+
+- Corretto l'avviso di deprecazione di Home Assistant sul collegamento al dispositivo genitore (via_device_id) nel controllo carichi, in number.py, switch.py e text.py
+
+- Correzione del ripristino dei profili termici: T1, T2 e T3 vengono ora scritti in un'unica operazione e in ordine valido (T1 ≤ T2 ≤ T3), evitando i rifiuti del gateway.
+
 ## [2.3.1] - 2026-11-29
 
 ### ✨ Improvements

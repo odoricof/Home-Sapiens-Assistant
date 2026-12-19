@@ -1,6 +1,10 @@
 // Funzionalità "Pulsanti modalità" della card Mosaico: la riga di pulsanti con la sola icona
 // (Auto, Jolly, Man, Off...). Solo il pulsante Jolly si può escludere dalle impostazioni della
 // card (show_jolly: false), che la card passa qui dentro.
+// Il comportamento al tocco replica il selettore nativo di Home Assistant (ha-control-select):
+// il pulsante toccato risulta subito selezionato, e tutti i pulsanti (ombra al tocco e pieno
+// del selezionato) usano il colore dello stato del termostato: finché lo stato nuovo non
+// arriva è quello della modalità precedente, poi diventa quello della modalità attuale.
 import { LitElement, css, html, nothing } from "lit";
 import { HVAC_ICONS, MINIMAL_MODE_ORDER } from "../const.js";
 import { fireEvent } from "../ha-helpers.js";
@@ -27,6 +31,7 @@ export class DomoMosaicButtonsFeature extends LitElement {
     color: { attribute: false },
     position: { attribute: false },
     _config: { state: true },
+    _pending: { state: true },
   };
 
   static styles = css`
@@ -65,9 +70,6 @@ export class DomoMosaicButtonsFeature extends LitElement {
       cursor: default;
       opacity: 0.5;
     }
-    button:not([disabled]):hover::before {
-      opacity: 0.2;
-    }
     button::before {
       content: "";
       position: absolute;
@@ -75,12 +77,22 @@ export class DomoMosaicButtonsFeature extends LitElement {
       border-radius: inherit;
       background: var(--btn-color);
       opacity: 0;
-      transition: opacity 80ms ease-in-out;
+      transition:
+        background-color 180ms ease-in-out,
+        opacity 80ms ease-in-out;
     }
     button.sel {
       color: var(--white-color, #fff);
     }
-    button.sel::before {
+    /* Stesso ordine e stessa precedenza del selettore nativo: il selezionato vince sul tocco. */
+    button:hover::before {
+      opacity: 0.2;
+    }
+    button[disabled]:hover::before {
+      opacity: 0;
+    }
+    button.sel::before,
+    button.sel:hover::before {
       opacity: 1;
     }
     /* Icona da 20 px come nel selettore nativo (ha-control-select). */
@@ -100,10 +112,27 @@ export class DomoMosaicButtonsFeature extends LitElement {
     this._config = config;
   }
 
-  _pick(mode) {
-    this.hass.callService(...modeService(this.context.entity_id, mode)).catch((err) => {
+  // Quando lo stato nuovo arriva, la scelta provvisoria non serve più (come willUpdate nativo).
+  willUpdate(changed) {
+    if (changed.has("hass") && this._pending !== undefined) {
+      const old = changed.get("hass");
+      const id = this.context?.entity_id;
+      if (old?.states?.[id] !== this.hass?.states?.[id]) this._pending = undefined;
+    }
+  }
+
+  async _pick(mode) {
+    const st = this.hass.states[this.context.entity_id];
+    if (!st || mode === currentMode(st)) return;
+    // Il pulsante toccato risulta subito selezionato, in attesa dello stato nuovo.
+    this._pending = mode;
+    try {
+      await this.hass.callService(...modeService(this.context.entity_id, mode));
+    } catch (err) {
+      // In caso di errore si torna alla modalità di prima.
+      this._pending = undefined;
       fireEvent(this, "hass-notification", { message: (err && err.message) || String(err) });
-    });
+    }
   }
 
   render() {
@@ -111,13 +140,14 @@ export class DomoMosaicButtonsFeature extends LitElement {
     if (!this._config || !st || !st.entity_id.startsWith("climate.")) return nothing;
     const modes = mosaicModes(st, this._config);
     if (!modes.length) return nothing;
-    const current = currentMode(st);
+    const current = this._pending ?? currentMode(st);
+    // Colore dello stato del termostato (non della modalità toccata), come nella card ufficiale.
+    const stateColor = modeColor(currentMode(st));
     const unavailable = st.state === "unavailable";
-    return html`<div class="modes">
+    return html`<div class="modes" style="--btn-color: ${stateColor}">
       ${modes.map(
         (mode) => html`<button
           class=${mode === current ? "sel" : ""}
-          style="--btn-color: ${modeColor(mode)}"
           ?disabled=${unavailable}
           aria-label=${mode}
           @click=${() => this._pick(mode)}

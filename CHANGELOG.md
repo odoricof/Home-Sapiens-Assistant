@@ -10,6 +10,18 @@
 ---
 # CHANGELOG:
 
+## [2.3.2] - 2026-12-19
+
+### ✨ Improvements
+
+- Added a daily automatic backup (03:00) of thermal profiles: the last 3 per season are kept, while manual backups are never deleted.
+
+### 🐛 Bug Fixes
+
+- Fixed the Home Assistant deprecation warning about the parent device link (via_device_id) for the load control meter in number.py, switch.py and text.py.
+
+- Fixed thermal profile restore: T1, T2 and T3 are now written in a single operation and in a valid order (T1 ≤ T2 ≤ T3), avoiding rejections from the gateway.
+
 ## [2.3.1] - 2026-11-29
 
 ### ✨ Improvements
