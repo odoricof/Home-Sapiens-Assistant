@@ -4,7 +4,7 @@
 import { LitElement, css, html, nothing } from "lit";
 import { DAYS, FAN_ICONS } from "../const.js";
 import { applyJollyRing, computeName, fireEvent, placeStatusIcons } from "../ha-helpers.js";
-import { currentMode, isJolly, isSummer, modeOptions, modeService } from "../hvac.js";
+import { currentMode, isJolly, modeOptions, modeService } from "../hvac.js";
 import { fanLabel, t } from "../i18n.js";
 import { isValidProfile } from "../program/geometry.js";
 import "../features/feature-button.js";
@@ -359,9 +359,20 @@ export class DomoThermostatDialog extends LitElement {
     this._drafts = next;
   }
 
-  // Stagione per i colori del programma: "summer" (azzurro) o "winter" (arancione).
-  _season() {
-    return this._stateObj && isSummer(this._stateObj) ? "summer" : "winter";
+  // Azione in corso per la tinta dell'ora attuale: "heat" (arancio) o "cool" (azzurro);
+  // da inattivo o spento resta vuoto e l'ora attuale ha l'ombreggiatura neutra.
+  _nowAction() {
+    const action = this._stateObj?.attributes.hvac_action;
+    if (action === "heating" || action === "preheating" || action === "defrosting") return "heat";
+    return action === "cooling" ? "cool" : "";
+  }
+
+  // Scritta dell'azione in corso (es. "Riscaldamento"), tradotta come nella card nativa.
+  _nowActionLabel() {
+    const st = this._stateObj;
+    const action = st?.attributes.hvac_action;
+    if (!this._nowAction()) return "";
+    return this.hass.formatEntityAttributeValue?.(st, "hvac_action") || action;
   }
 
   // Ci sono modifiche non salvate? (giorni cambiati o temperature T1/T2/T3 diverse da quelle attuali)
@@ -499,7 +510,6 @@ export class DomoThermostatDialog extends LitElement {
     if (this._zoom) {
       return html`<div class="program">
         <domo-hour-zoom
-          season=${this._season()}
           .profile=${profile || ""}
           .hour=${this._zoomHour}
           day-label=${t(this.hass, this._day)}
@@ -513,7 +523,8 @@ export class DomoThermostatDialog extends LitElement {
     }
     return html`<div class="program">
       <domo-program-dial
-        season=${this._season()}
+        action=${this._nowAction()}
+        action-label=${this._nowActionLabel()}
         .profile=${profile || ""}
         .highlightHour=${this._day === this._todayKey() ? new Date().getHours() : -1}
         step-minutes=${this.stepMinutes}
@@ -563,7 +574,6 @@ export class DomoThermostatDialog extends LitElement {
           <div class="top">
             ${this._program && this._tempEntities()
               ? html`<domo-temp-fields
-                  season=${this._season()}
                   .language=${this.hass.language}
                   .values=${this._tempValues(this._tempEntities())}
                   ?disabled=${this._saving}

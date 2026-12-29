@@ -28,18 +28,24 @@ from homeassistant.components.sensor import (
 )
 from homeassistant.const import UnitOfEnergy, UnitOfPower
 from homeassistant.core import callback
-from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers.device_registry import ChildDeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity import DeviceInfo
 
 from .const import DOMAIN, SIGNAL_UPDATE_ENTITY
 from .platforms.analogics import DomoAnalogIn, get_all_analogics
-from .platforms.loadsctrl import DomoLoadCtrlMeter, get_all_loadsctrl_meters
+from .platforms.loadsctrl import (
+    DomoLoadCtrlMeter,
+    get_all_loadsctrl_meters,
+    loadsctrl_root_device_info,
+)
 from .platforms.meters import DomoMeter, get_all_meters
 from .platforms.sicu import (
     AREA_STATUS_MAP,
     INPUT_STATUS_MAP,
     get_security_device,
+    security_areas_device_info,
+    security_inputs_device_info,
 )
 from .services.i18n import async_get_translated_strings
 
@@ -67,20 +73,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
 
     # --- Load control ---
     if loadsctrl_meters:
-        device_registry = dr.async_get(hass)
-        device_registry.async_get_or_create(
-            config_entry_id=entry.entry_id,
-            identifiers={(DOMAIN, "loadsctrl_root")},
-            name="Controlled loads",
-            manufacturer="Home Sapiens Assistant",
-            model="Eti/Domo",
-        )
-        parent_device_info = DeviceInfo(
-            identifiers={(DOMAIN, "loadsctrl_root")},
-            name="Controlled loads",
-            manufacturer="Home Sapiens Assistant",
-            model="Eti/Domo",
-        )
+        parent_device_info = loadsctrl_root_device_info()
 
         for loadsctrl_meter in loadsctrl_meters:
             entities.append(DomoLoadCtrlPowerSensor(loadsctrl_meter, parent_device_info))
@@ -101,40 +94,22 @@ async def async_setup_entry(hass, entry, async_add_entities):
 
     # --- Security inputs ---
     if security and hasattr(security, "_inputs") and security._inputs:
-        burglar_alarm_device = dr.async_get(hass).async_get_device_by_identifier(
-            (DOMAIN, "burglar_alarm"), entry.entry_id
-        )
-        security_inputs_device_info = DeviceInfo(
-            identifiers={(DOMAIN, "burglar_alarm_inputs")},
-            name="Security Inputs",
-            manufacturer="Home Sapiens Assistant",
-            model="Eti/Domo",
-            via_device_id=burglar_alarm_device.id if burglar_alarm_device else None,
-        )
+        inputs_device_info = security_inputs_device_info(hass, entry)
 
         for inp in security._inputs:
             input_id = inp.get("input_id")
             input_name = inp.get("name", f"Sensore {input_id}")
-            entities.append(SecurityInputSensor(security, input_id, input_name, security_inputs_device_info))
+            entities.append(SecurityInputSensor(security, input_id, input_name, inputs_device_info))
             _LOGGER.info("Added sensor for security input: %s (ID: %s)", input_name, input_id)
 
     # --- Security areas ---
     if security and hasattr(security, "_areas") and security._areas:
-        burglar_alarm_device = dr.async_get(hass).async_get_device_by_identifier(
-            (DOMAIN, "burglar_alarm"), entry.entry_id
-        )
-        security_areas_device_info = DeviceInfo(
-            identifiers={(DOMAIN, "burglar_alarm_areas")},
-            name="Security Areas",
-            manufacturer="Home Sapiens Assistant",
-            model="Eti/Domo",
-            via_device_id=burglar_alarm_device.id if burglar_alarm_device else None,
-        )
+        areas_device_info = security_areas_device_info(hass, entry)
 
         for area in security._areas:
             area_id = area.get("area_id")
             area_name = area.get("name", f"Area {area_id}")
-            entities.append(SecurityAreaSensor(security, area_id, area_name, security_areas_device_info))
+            entities.append(SecurityAreaSensor(security, area_id, area_name, areas_device_info))
             _LOGGER.info("Added sensor for security area: %s (ID: %s)", area_name, area_id)
 
     if entities:
@@ -418,7 +393,7 @@ class SecurityInputSensor(SensorEntity):
 
     _attr_should_poll = False
 
-    def __init__(self, security, input_id: int, name: str, device_info: DeviceInfo):
+    def __init__(self, security, input_id: int, name: str, device_info: ChildDeviceInfo):
         self._security = security
         self._input_id = input_id
         self._attr_unique_id = f"{security.unique_id}_input_{input_id}"
@@ -528,7 +503,7 @@ class SecurityAreaSensor(SensorEntity):
 
     _attr_should_poll = False
 
-    def __init__(self, security, area_id: int, name: str, device_info: DeviceInfo):
+    def __init__(self, security, area_id: int, name: str, device_info: ChildDeviceInfo):
         self._security = security
         self._area_id = area_id
         self._attr_unique_id = f"{security.unique_id}_area_{area_id}"

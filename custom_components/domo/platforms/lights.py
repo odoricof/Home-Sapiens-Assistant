@@ -2,7 +2,7 @@
 domo/platforms/lights.py
 
 Entities fed by this file:
-- domo/light.py : consumes get_all_lights() and DomoLight objects to create and update light entities
+- domo/light.py : consumes get_all_lights() and DomoLight objects to create and update light entities (one child device of "Lights" per light)
 - domo/select.py : exposes the RGB slider profile select (one per RGB light)
 - domo/__init__.py : calls discover_lights() / refresh_all_lights() and registers handle_light_status_update() as gateway event callback
 
@@ -23,11 +23,11 @@ import logging
 from typing import Any
 
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
-from homeassistant.helpers.entity import DeviceInfo
 
 from ..const import DOMAIN, SIGNAL_UPDATE_ENTITY
+from .zones import async_suggest_area, remember_zones_and_rooms
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -99,6 +99,8 @@ async def discover_lights(gateway):
             _LOGGER.error("LIGHTS discovery: no response")
             return None
 
+        remember_zones_and_rooms(resp)
+
         lights_found = []
         for floor in resp.get("array", []):
             floor_name = floor.get("name")
@@ -150,7 +152,7 @@ async def refresh_all_lights(gateway):
         await asyncio.sleep(0.2)
 
     try:
-    
+
         resp = await gateway.tx_command({
             "cmd_name": "nested_light_list_req",
             "topologic_scope": "plant"
@@ -184,7 +186,7 @@ async def refresh_all_lights(gateway):
                         )
 
         _LOGGER.info("LIGHTS refresh complete, %d entities updated", updated_count)
-              
+
     except Exception as err:
         _LOGGER.error("LIGHTS refresh failed: %s", err)
 
@@ -221,19 +223,67 @@ def async_ensure_lights_parent_device(hass: HomeAssistant, entry) -> str:
 
 
 @callback
-def rgb_light_device_info(hass: HomeAssistant, entry, light: "DomoLight") -> DeviceInfo:
-    """DeviceInfo of an RGB light: a child device of "Lights".
+def light_device_info(hass: HomeAssistant, entry, light: "DomoLight") -> dr.ChildDeviceInfo:
+    """ChildDeviceInfo of a light: a child device of "Lights".
 
     Same identifiers used in domo/light.py and domo/select.py.
+
+    The room read from the bus is suggested only for lights never seen before:
+    on existing installations the areas chosen by the user must not change.
+    The zone becomes the floor of the area, see platforms/zones.py.
     """
-    return DeviceInfo(
+    info = dr.ChildDeviceInfo(
         identifiers={(DOMAIN, f"{entry.entry_id}_light_{light.act_id}")},
         name=light.name,
-        manufacturer="Home Sapiens Assistant",
-        model="Eti/Domo",
-        via_device_id=async_ensure_lights_parent_device(hass, entry),
-        suggested_area=light.room,
+        parent_device_id=async_ensure_lights_parent_device(hass, entry),
     )
+    if _async_light_entity_id(hass, light) is None:
+        async_suggest_area(hass, entry.entry_id, info, light.room, light.floor)
+    return info
+
+
+@callback
+def async_migrate_light_custom_name(hass: HomeAssistant, entry, light: "DomoLight") -> None:
+    """Move the name chosen by the user from the entity to the new child device.
+
+    Runs only once per light, while its entity is still attached to "Lights".
+    Without it the light would be shown as "<device name> <custom name>".
+    """
+    entity_id = _async_light_entity_id(hass, light)
+    if entity_id is None:
+        return
+
+    entity_registry = er.async_get(hass)
+    entity = entity_registry.async_get(entity_id)
+    parent_id = async_ensure_lights_parent_device(hass, entry)
+    if entity is None or entity.name is None or entity.device_id != parent_id:
+        return
+
+    device_registry = dr.async_get(hass)
+    child = device_registry.async_get_or_create_child(
+        config_entry_id=entry.entry_id,
+        identifiers={(DOMAIN, f"{entry.entry_id}_light_{light.act_id}")},
+        name=light.name,
+        parent_device_id=parent_id,
+    )
+    device_registry.async_update_child_device(child.id, name_by_user=entity.name)
+    # All in one update: the entity has no name of its own anymore, so HA also
+    # moves the area chosen by the user from the entity to the child device
+    entity_registry.async_update_entity(
+        entity_id,
+        device_id=child.id,
+        has_entity_name=True,
+        name=None,
+        original_name=None,
+    )
+
+    _LOGGER.debug("LIGHT %s: custom name '%s' moved to its device", light.name, entity.name)
+
+
+@callback
+def _async_light_entity_id(hass: HomeAssistant, light: "DomoLight") -> str | None:
+    """Return the entity_id of a light already known to HA, None if it is new."""
+    return er.async_get(hass).async_get_entity_id("light", DOMAIN, light.unique_id)
 
 
 # ============================================================

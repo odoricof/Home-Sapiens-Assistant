@@ -26,7 +26,7 @@ from homeassistant.components.switch import SwitchEntity
 from homeassistant.const import EntityCategory
 from homeassistant.core import callback
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers.device_registry import ChildDeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity import DeviceInfo
 
@@ -43,10 +43,10 @@ from .platforms.irrigation import (
     get_all_irrigation_zones,
 )
 from .platforms.loadsctrl import (
-    DomoLoadCtrlMeter,
     DomoLoadCtrlRelay,
     async_set_loadsctrl_relay_enabled,
     get_all_loadsctrl_relays,
+    loadsctrl_meter_device_info,
 )
 from .platforms.scheduler import (
     DomoTimer,
@@ -55,7 +55,7 @@ from .platforms.scheduler import (
     async_set_timer_enabled,
     get_all_timers,
 )
-from .platforms.sicu import get_security_device, InputBypassDenied
+from .platforms.sicu import get_security_device, InputBypassDenied, security_inputs_device_info
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -186,21 +186,12 @@ async def async_setup_entry(hass, entry, async_add_entities):
     # --- Security (input bypass) ---
     security = get_security_device()
     if security and security.inputs:
-        burglar_alarm_device = dr.async_get(hass).async_get_device_by_identifier(
-            (DOMAIN, "burglar_alarm"), entry.entry_id
-        )
-        security_inputs_device_info = DeviceInfo(
-            identifiers={(DOMAIN, "burglar_alarm_inputs")},
-            name="Security Inputs",
-            manufacturer="Home Sapiens Assistant",
-            model="Eti/Domo",
-            via_device_id=burglar_alarm_device.id if burglar_alarm_device else None,
-        )
+        inputs_device_info = security_inputs_device_info(hass, entry)
         sicu_strings = await async_get_translated_strings(hass, "sicu_entities")
         entities = [
             SecurityInputBypassSwitch(
                 security, inp.get("input_id"), inp.get("name", f"Input {inp.get('input_id')}"),
-                security_inputs_device_info, sicu_strings,
+                inputs_device_info, sicu_strings,
             )
             for inp in security.inputs
             if inp.get("input_id") is not None
@@ -601,24 +592,6 @@ class DomoSprinklerSwitch(SwitchEntity):
 # ===== LOAD CONTROL =====
 # ============================================================
 
-def _loadsctrl_meter_device_info(hass, meter: DomoLoadCtrlMeter, entry_id: str) -> DeviceInfo:
-    """DeviceInfo for the load control manager (e.g. 'General'). Same identifiers used in domo/sensor.py."""
-    device_info = DeviceInfo(
-        identifiers={(DOMAIN, meter.unique_id)},
-        name=meter.name,
-        manufacturer="Home Sapiens Assistant",
-        model="Eti/Domo",
-    )
-
-    parent_device = dr.async_get(hass).async_get_device_by_identifier(
-        (DOMAIN, "loadsctrl_root"), entry_id
-    )
-    if parent_device is not None:
-        device_info.via_device_id = parent_device.id
-
-    return device_info
-
-
 class DomoLoadCtrlRelaySwitch(SwitchEntity):
     """Switch to enable/disable control of a load (e.g. 'Kitchen appliances')."""
 
@@ -628,7 +601,7 @@ class DomoLoadCtrlRelaySwitch(SwitchEntity):
         self._relay = relay
         self._attr_unique_id = relay.unique_id
         self._attr_name = relay.name
-        self._attr_device_info = _loadsctrl_meter_device_info(hass, relay.meter, entry_id)
+        self._attr_device_info = loadsctrl_meter_device_info(hass, relay.meter, entry_id)
 
     @property
     def is_on(self) -> bool:
@@ -688,7 +661,7 @@ class SecurityInputBypassSwitch(SwitchEntity):
         "wrong_code": ("input_bypass.wrong_code", "Wrong code"),
     }
 
-    def __init__(self, security, input_id: int, name: str, device_info: DeviceInfo, strings: dict):
+    def __init__(self, security, input_id: int, name: str, device_info: ChildDeviceInfo, strings: dict):
         self._security = security
         self._input_id = input_id
         self._attr_unique_id = f"{security.unique_id}_input_{input_id}_bypass"

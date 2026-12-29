@@ -24,7 +24,6 @@ from homeassistant.components.number import NumberDeviceClass, NumberEntity, Num
 from homeassistant.const import EntityCategory, PERCENTAGE, UnitOfPower, UnitOfTemperature, UnitOfTime
 from homeassistant.core import callback
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity import DeviceInfo
 
@@ -44,8 +43,13 @@ from .platforms.loadsctrl import (
     get_all_loadsctrl_meters,
     async_set_loadsctrl_max_power,
     async_set_loadsctrl_hysteresis,
+    loadsctrl_meter_device_info,
 )
-from .platforms.thermoregulation import DomoThermostat, get_all_thermostats
+from .platforms.thermoregulation import (
+    DomoThermostat,
+    get_all_thermostats,
+    thermostat_device_info,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -74,12 +78,12 @@ async def async_setup_entry(hass, entry, async_add_entities):
         _LOGGER.debug("No thermostats found yet for number platform")
     else:
         entities = [
-            DomoThermostatProfileNumber(thermostat, attr_key, entry.entry_id)
+            DomoThermostatProfileNumber(hass, thermostat, attr_key, entry.entry_id)
             for thermostat in thermostats
             for attr_key in _PROFILE_ATTRS
         ]
         entities.extend(
-            DomoThermostatDiffNumber(thermostat, entry.entry_id)
+            DomoThermostatDiffNumber(hass, thermostat, entry.entry_id)
             for thermostat in thermostats
         )
 
@@ -186,7 +190,7 @@ class DomoThermostatProfileNumber(NumberEntity):
     _attr_device_class = NumberDeviceClass.TEMPERATURE
     _attr_native_unit_of_measurement = UnitOfTemperature.CELSIUS
 
-    def __init__(self, thermostat: DomoThermostat, attr_key: str, entry_id: str):
+    def __init__(self, hass, thermostat: DomoThermostat, attr_key: str, entry_id: str):
         self._thermostat = thermostat
         self._attr_key = attr_key
 
@@ -198,9 +202,7 @@ class DomoThermostatProfileNumber(NumberEntity):
         self._attr_native_max_value = max_value
         self._attr_native_step = step
         self._attr_unique_id = f"domo_thermostat_{thermostat.act_id}_{attr_key}"
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, f"{entry_id}_climate_{thermostat.unique_id}")},
-        )
+        self._attr_device_info = thermostat_device_info(hass, entry_id, thermostat)
 
     @property
     def native_value(self) -> float | None:
@@ -279,12 +281,10 @@ class DomoThermostatDiffNumber(NumberEntity):
     _attr_icon = "mdi:delta"
     _attr_name = "Thermal differential"
 
-    def __init__(self, thermostat: DomoThermostat, entry_id: str):
+    def __init__(self, hass, thermostat: DomoThermostat, entry_id: str):
         self._thermostat = thermostat
         self._attr_unique_id = f"domo_thermostat_{thermostat.act_id}_diff_t_dec"
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, f"{entry_id}_climate_{thermostat.unique_id}")},
-        )
+        self._attr_device_info = thermostat_device_info(hass, entry_id, thermostat)
 
     @property
     def native_value(self) -> float | None:
@@ -524,24 +524,6 @@ class DomoIrrigationDutyNumber(NumberEntity):
 # ===== LOAD CONTROL =====
 # ============================================================
 
-def _loadsctrl_meter_device_info(hass, meter: DomoLoadCtrlMeter, entry_id: str) -> DeviceInfo:
-    """DeviceInfo of the load control manager."""
-    device_info = DeviceInfo(
-        identifiers={(DOMAIN, meter.unique_id)},
-        name=meter.name,
-        manufacturer="Home Sapiens Assistant",
-        model="Eti/Domo",
-    )
-
-    parent_device = dr.async_get(hass).async_get_device_by_identifier(
-        (DOMAIN, "loadsctrl_root"), entry_id
-    )
-    if parent_device is not None:
-        device_info.via_device_id = parent_device.id
-
-    return device_info
-
-
 class DomoLoadCtrlMaxPowerNumber(NumberEntity):
     """Full scale (max_power) of the load control manager, in kW."""
 
@@ -559,7 +541,7 @@ class DomoLoadCtrlMaxPowerNumber(NumberEntity):
     def __init__(self, hass, meter: DomoLoadCtrlMeter, entry_id: str):
         self._meter = meter
         self._attr_unique_id = f"{meter.unique_id}_max_power"
-        self._attr_device_info = _loadsctrl_meter_device_info(hass, meter, entry_id)
+        self._attr_device_info = loadsctrl_meter_device_info(hass, meter, entry_id)
 
     @property
     def native_value(self) -> float | None:
@@ -607,7 +589,7 @@ class DomoLoadCtrlHysteresisNumber(NumberEntity):
     def __init__(self, hass, meter: DomoLoadCtrlMeter, entry_id: str):
         self._meter = meter
         self._attr_unique_id = f"{meter.unique_id}_hysteresis"
-        self._attr_device_info = _loadsctrl_meter_device_info(hass, meter, entry_id)
+        self._attr_device_info = loadsctrl_meter_device_info(hass, meter, entry_id)
 
     @property
     def native_value(self) -> float | None:

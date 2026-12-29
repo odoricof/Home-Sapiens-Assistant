@@ -2,7 +2,7 @@
 platforms/openings.py
 
 Entities fed by this file:
-- domo/cover.py : consumes DomoOpening class and helper functions
+- domo/cover.py : one child device of "Openings" per opening; consumes DomoOpening class and helper functions
   (discover_openings, refresh_all_openings, get_all_openings, get_opening,
   handle_opening_status_update) to implement HA cover entities for motorized
   shutters and blinds
@@ -22,9 +22,12 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 
-from ..const import SIGNAL_UPDATE_ENTITY
+from ..const import DOMAIN, SIGNAL_UPDATE_ENTITY
+from .zones import async_suggest_area, remember_zones_and_rooms
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -47,7 +50,13 @@ _OPENINGS: dict[int, DomoOpening] = {}
 class DomoOpening:
     """Motorized opening (shutter/blind) managed via ETI Domo gateway."""
 
-    def __init__(self, gateway, opening_data: dict[str, Any]):
+    def __init__(
+        self,
+        gateway,
+        opening_data: dict[str, Any],
+        floor: str | None = None,
+        room: str | None = None,
+    ):
         """Initialize a motorized opening."""
         self._gateway = gateway
         self._open_act_id = opening_data["open_act_id"]
@@ -55,6 +64,8 @@ class DomoOpening:
         self._name = opening_data.get("name", f"Opening {self._open_act_id}")
         self._state = opening_data.get("status", OPENING_STATE_STOP)
         self._type = opening_data.get("type", 0)
+        self._floor = floor
+        self._room = room
 
         _OPENINGS[self._open_act_id] = self
 
@@ -78,6 +89,16 @@ class DomoOpening:
     @property
     def unique_id(self) -> str:
         return f"cover.domo_{self._open_act_id}"
+
+    @property
+    def floor(self) -> str | None:
+        """Return the zone on the bus."""
+        return self._floor
+
+    @property
+    def room(self) -> str | None:
+        """Return the room on the bus."""
+        return self._room
 
     @property
     def opening_type(self) -> int:
@@ -172,12 +193,16 @@ async def discover_openings(gateway):
             _LOGGER.error("No response from gateway")
             return []
 
+        remember_zones_and_rooms(resp)
+
         openings = []
         for floor in resp.get("array", []):
             for room in floor.get("array", []):
                 for item in room.get("array", []):
                     if item.get("leaf", True):
-                        opening = DomoOpening(gateway, item)
+                        opening = DomoOpening(
+                            gateway, item, floor.get("name"), room.get("name")
+                        )
                         openings.append(opening)
 
         _LOGGER.debug("Discovered %d motorized openings", len(openings))
@@ -247,6 +272,83 @@ def get_all_openings() -> list[DomoOpening]:
 def get_opening(open_act_id: int) -> DomoOpening | None:
     """Return an opening by open_act_id."""
     return _OPENINGS.get(open_act_id)
+
+
+# ============================================================
+# ===== DEVICE HELPERS =====
+# ============================================================
+
+@callback
+def async_ensure_openings_parent_device(hass: HomeAssistant, entry) -> str:
+    """Make sure the parent "Openings" device exists and return its registry id."""
+    device = dr.async_get(hass).async_get_or_create(
+        config_entry_id=entry.entry_id,
+        identifiers={(DOMAIN, f"{entry.entry_id}_openings")},
+        name="Openings",
+        manufacturer="Home Sapiens Assistant",
+        model="Eti/Domo",
+    )
+    return device.id
+
+
+@callback
+def opening_device_info(hass: HomeAssistant, entry, opening: DomoOpening) -> dr.ChildDeviceInfo:
+    """ChildDeviceInfo of an opening: a child device of "Openings".
+
+    The room read from the bus is suggested only for openings never seen before:
+    on existing installations the areas chosen by the user must not change.
+    The zone becomes the floor of the area, see platforms/zones.py.
+    """
+    info = dr.ChildDeviceInfo(
+        identifiers={(DOMAIN, f"{entry.entry_id}_opening_{opening.open_act_id}")},
+        name=opening.name,
+        parent_device_id=async_ensure_openings_parent_device(hass, entry),
+    )
+    if _async_opening_entity_id(hass, opening) is None:
+        async_suggest_area(hass, entry.entry_id, info, opening.room, opening.floor)
+    return info
+
+
+@callback
+def async_migrate_opening_custom_name(hass: HomeAssistant, entry, opening: DomoOpening) -> None:
+    """Move the name chosen by the user from the entity to the new child device.
+
+    Runs only once per opening, while its entity is still attached to "Openings".
+    Same steps used for the lights in platforms/lights.py.
+    """
+    entity_id = _async_opening_entity_id(hass, opening)
+    if entity_id is None:
+        return
+
+    entity_registry = er.async_get(hass)
+    entity = entity_registry.async_get(entity_id)
+    parent_id = async_ensure_openings_parent_device(hass, entry)
+    if entity is None or entity.name is None or entity.device_id != parent_id:
+        return
+
+    device_registry = dr.async_get(hass)
+    child = device_registry.async_get_or_create_child_from_info(
+        config_entry_id=entry.entry_id,
+        device_info=opening_device_info(hass, entry, opening),
+    )
+    device_registry.async_update_child_device(child.id, name_by_user=entity.name)
+    # All in one update: the entity has no name of its own anymore, so HA also
+    # moves the area chosen by the user from the entity to the child device
+    entity_registry.async_update_entity(
+        entity_id,
+        device_id=child.id,
+        has_entity_name=True,
+        name=None,
+        original_name=None,
+    )
+
+    _LOGGER.debug("OPENING %s: custom name '%s' moved to its device", opening.name, entity.name)
+
+
+@callback
+def _async_opening_entity_id(hass: HomeAssistant, opening: DomoOpening) -> str | None:
+    """Return the entity_id of an opening already known to HA, None if it is new."""
+    return er.async_get(hass).async_get_entity_id("cover", DOMAIN, opening.unique_id)
 
 
 # ============================================================

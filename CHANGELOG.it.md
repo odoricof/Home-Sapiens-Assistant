@@ -1,5 +1,5 @@
 ### 🌐 Lingua / Language
-- [Italiano](CHAMGELOG.it.md) | [English](CHANGELOG.md)
+- [Italiano](CHANGELOG.it.md) | [English](CHANGELOG.md)
 ---
 ### ⭐ Ti piace Home Sapiens Assistant?
 
@@ -9,6 +9,29 @@
 
 ---
 # CHANGELOG:
+
+## [2.4.0] - 2026-12-29
+
+### 🚀 Features
+
+> ⚠️ Richiede Home Assistant 2026.12.0 o successivo.
+
+### 🚀 Features
+
+- **Piani e aree** In una nuova installazione le zone di ETI/Domo diventano piani e le stanze diventano aree di Home Assistant. Luci, termostati e tapparelle sono già al posto giusto, senza fare nulla a mano.
+- Anche i dispositivi aggiunti in seguito su ETI/Domo ricevono nome e area. Il piano viene impostato solo se l'area è nuova. **Nelle installazioni esistenti:** non viene creato nessun piano e le tue aree non vengono modificate. I nomi che hai scelto, le automazioni e le dashboard restano come sono.
+
+- **Ogni luce, termostato e tapparella è ora un dispositivo a sé**, con il proprio nome e la propria area, raccolto sotto "Lights", "Climate" e "Openings".
+
+- **Registro eventi dell'antifurto** La nuova entità "Proxinet Log" riporta in Home Assistant la lista eventi della centrale.
+
+- **Diagnostica della centrale** esposta come sensori binari.
+
+### ✨ Improvements
+
+- Organizzazione dispositivi allarme: ingressi, uscite e aree sono ora raccolti sotto "Alarm".
+- Organizzazione dispositivi controllo carichi: i gestori dei carichi sono ora raccolti sotto "Controlled loads".
+- Miglioramenti estetici alla card programmatore termostato.
 
 ## [2.3.2] - 2026-12-19
 

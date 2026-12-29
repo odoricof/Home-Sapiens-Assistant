@@ -33,14 +33,20 @@ from .platforms.lights import (
     DEFAULT_SLIDER_PROFILE,
     DomoLight,
     get_all_lights,
-    rgb_light_device_info,
+    light_device_info,
 )
 from .platforms.loadsctrl import (
     DomoLoadCtrlMeter,
     LOADCTRL_DAY_TO_INDEX,
     get_all_loadsctrl_meters,
+    loadsctrl_meter_device_info,
 )
-from .platforms.thermoregulation import ALGO_MODE_TO_PARAMS, PROFILE_DAY_TO_ID, get_all_thermostats
+from .platforms.thermoregulation import (
+    ALGO_MODE_TO_PARAMS,
+    PROFILE_DAY_TO_ID,
+    get_all_thermostats,
+    thermostat_device_info,
+)
 from .services.i18n import async_get_translated_strings
 from .services.thermo_backup import (
     list_backup_files,
@@ -92,9 +98,9 @@ async def async_setup_entry(hass, entry, async_add_entities):
             entity
             for thermostat in thermostats
             for entity in (
-                DomoThermostatAlgoModeSelect(thermostat, entry.entry_id),
-                DomoThermostatProfileDaySelect(thermostat, entry.entry_id),
-                DomoThermostatProfileCopySelect(thermostat, entry.entry_id),
+                DomoThermostatAlgoModeSelect(hass, thermostat, entry.entry_id),
+                DomoThermostatProfileDaySelect(hass, thermostat, entry.entry_id),
+                DomoThermostatProfileCopySelect(hass, thermostat, entry.entry_id),
             )
         )
     else:
@@ -102,7 +108,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
 
     # --- Load Control ---
     entities.extend(
-        DomoLoadCtrlProfileDaySelect(meter) for meter in loadsctrl_meters
+        DomoLoadCtrlProfileDaySelect(hass, meter, entry.entry_id) for meter in loadsctrl_meters
     )
 
     # --- RGB lights (slider profile) ---
@@ -131,7 +137,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
         if meter.meter_id in loadsctrl_added_ids:
             return
         loadsctrl_added_ids.add(meter.meter_id)
-        async_add_entities([DomoLoadCtrlProfileDaySelect(meter)])
+        async_add_entities([DomoLoadCtrlProfileDaySelect(hass, meter, entry.entry_id)])
         _LOGGER.info("Added select entity for load control manager id=%s (%s)", meter.meter_id, meter.name)
 
     entry.async_on_unload(
@@ -232,13 +238,11 @@ class DomoThermostatAlgoModeSelect(SelectEntity):
     _attr_entity_category = EntityCategory.CONFIG
     _attr_icon = "mdi:tune-variant"
 
-    def __init__(self, thermostat, entry_id: str):
+    def __init__(self, hass, thermostat, entry_id: str):
         self._thermostat = thermostat
         self._i18n: dict[str, str] = {}
         self._attr_unique_id = f"domo_thermostat_{thermostat.act_id}_algo_mode"
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, f"{entry_id}_climate_{thermostat.unique_id}")},
-        )
+        self._attr_device_info = thermostat_device_info(hass, entry_id, thermostat)
 
     @property
     def name(self) -> str:
@@ -306,13 +310,11 @@ class DomoThermostatProfileDaySelect(SelectEntity):
     _attr_entity_category = EntityCategory.CONFIG
     _attr_icon = "mdi:calendar-week"
 
-    def __init__(self, thermostat, entry_id: str):
+    def __init__(self, hass, thermostat, entry_id: str):
         self._thermostat = thermostat
         self._i18n: dict[str, str] = {}
         self._attr_unique_id = f"domo_thermostat_{thermostat.act_id}_profile_day"
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, f"{entry_id}_climate_{thermostat.unique_id}")},
-        )
+        self._attr_device_info = thermostat_device_info(hass, entry_id, thermostat)
 
     @property
     def name(self) -> str:
@@ -370,13 +372,11 @@ class DomoThermostatProfileCopySelect(SelectEntity):
     _attr_entity_category = EntityCategory.CONFIG
     _attr_icon = "mdi:content-copy"
 
-    def __init__(self, thermostat, entry_id: str):
+    def __init__(self, hass, thermostat, entry_id: str):
         self._thermostat = thermostat
         self._i18n: dict[str, str] = {}
         self._attr_unique_id = f"domo_thermostat_{thermostat.act_id}_profile_copy"
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, f"{entry_id}_climate_{thermostat.unique_id}")},
-        )
+        self._attr_device_info = thermostat_device_info(hass, entry_id, thermostat)
 
     @property
     def name(self) -> str:
@@ -518,17 +518,6 @@ class DomoThermoRestoreFileSelect(SelectEntity):
 # ===== LOAD CONTROL (ENERGY PROFILE) =====
 # ============================================================
 
-def _loadsctrl_meter_device_info(meter: DomoLoadCtrlMeter) -> DeviceInfo:
-    """DeviceInfo of the load control manager (e.g. 'Generale'). Same identifiers
-    used in domo/sensor.py and domo/switch.py."""
-    return DeviceInfo(
-        identifiers={(DOMAIN, meter.unique_id)},
-        name=meter.name,
-        manufacturer="Home Sapiens Assistant",
-        model="Eti/Domo",
-    )
-
-
 class DomoLoadCtrlProfileDaySelect(SelectEntity):
     """Day of the week of the energy profile currently being edited for a
     load control manager."""
@@ -537,11 +526,11 @@ class DomoLoadCtrlProfileDaySelect(SelectEntity):
     _attr_entity_category = EntityCategory.CONFIG
     _attr_icon = "mdi:calendar-week"
 
-    def __init__(self, meter: DomoLoadCtrlMeter):
+    def __init__(self, hass, meter: DomoLoadCtrlMeter, entry_id: str):
         self._meter = meter
         self._i18n: dict[str, str] = {}
         self._attr_unique_id = f"{meter.unique_id}_profile_day"
-        self._attr_device_info = _loadsctrl_meter_device_info(meter)
+        self._attr_device_info = loadsctrl_meter_device_info(hass, meter, entry_id)
 
     @property
     def name(self) -> str:
@@ -618,7 +607,7 @@ class DomoLightSliderProfileSelect(SelectEntity, RestoreEntity):
         self._light = light
         self._i18n: dict[str, str] = {}
         self._attr_unique_id = f"{light.unique_id}_slider_profile"
-        self._attr_device_info = rgb_light_device_info(hass, entry, light)
+        self._attr_device_info = light_device_info(hass, entry, light)
 
     def _label(self, key: str) -> str:
         return self._i18n.get(

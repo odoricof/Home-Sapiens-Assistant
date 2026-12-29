@@ -3,11 +3,12 @@ platforms/sicu.py
 
 Entities fed by this file:
 - domo/alarm_control_panel.py : Alarm panel entity (arm/disarm, scenarios, central status)
-- domo/binary_sensor.py       : Security outputs
+- domo/binary_sensor.py       : Security outputs, central diagnostics
 - domo/sensor.py              : Security areas, security inputs
 - domo/text.py                : Silencing, reset event memory
 - domo/button.py              : Bypass open inputs
 - domo/switch.py              : Input bypass
+- domo/event.py               : Central events log
 
 Custom integration: Home-Sapiens-Assistant
 Author: Flavio Odorico (github.com/odoricof)
@@ -26,11 +27,15 @@ import asyncio
 import logging
 import threading
 import time
+from datetime import datetime
 from typing import Any
 
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.dispatcher import async_dispatcher_send
+from homeassistant.util import dt as dt_util
 
-from ..const import SIGNAL_UPDATE_ENTITY
+from ..const import DOMAIN, SIGNAL_SECURITY_EVENT, SIGNAL_UPDATE_ENTITY
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -115,6 +120,17 @@ INPUT_STATUS_MAP = {
     65: "low_battery",
 }
 
+CENTRAL_DIAGNOSTIC_FLAGS = {
+    "mains_power": 33554432,
+    "central_battery": 16777216,
+    "central_tamper": 1073741824,
+    "bus_tamper": 524288,
+    "pstn": 268435456,
+    "gsm": 536870912,
+}
+
+CENTRAL_NON_DIAGNOSTIC_FLAGS = {262144, 2147483648}
+
 BYPASSED_INPUT_STATUSES = {5, 21}
 
 AREA_NOT_READY_STATUS = {32, 33, 48, 49, 96, 112}
@@ -123,6 +139,15 @@ SICU_INPUT_OPER_INCLUDE = 1
 SICU_INPUT_OPER_EXCLUDE = 2
 INPUT_BYPASS_CODE_WINDOW = 10
 SICU_CODE_LENGTH = 6
+
+
+def _parse_event_time(raw: Any) -> str | None:
+    """Convert the central timestamp (DDMMYYYYHHMMSS, local time) to ISO format."""
+    try:
+        parsed = datetime.strptime(str(raw), "%d%m%Y%H%M%S")
+    except ValueError:
+        return None
+    return parsed.replace(tzinfo=dt_util.get_default_time_zone()).isoformat()
 
 
 class InputBypassDenied(ValueError):
@@ -196,6 +221,11 @@ async def discover_security(gateway):
         }, resp_command=None)
         _LOGGER.debug("SECURITY outputs response: %s", outputs_resp)
 
+        panels_resp = await gateway.tx_command({
+            "appl_msg_type": "sicu",
+            "cmd_name": "sicu_panels_list_req"
+        }, resp_command=None)
+
         central_info = {
             "central_id": 0,
             "name": "Proxinet",
@@ -216,6 +246,8 @@ async def discover_security(gateway):
             await _SECURITY_DEVICE.update(scenarios_resp)
         if outputs_resp:
             await _SECURITY_DEVICE.update(outputs_resp)
+        if panels_resp:
+            await _SECURITY_DEVICE.update(panels_resp)
 
         return _SECURITY_DEVICE
 
@@ -226,11 +258,71 @@ async def discover_security(gateway):
 
 
 # ============================================================
+# ===== DEVICE HELPERS =====
+# ============================================================
+
+@callback
+def alarm_device_info() -> dr.DeviceInfo:
+    """DeviceInfo of "Alarm", the main device of the security central."""
+    return dr.DeviceInfo(
+        identifiers={(DOMAIN, "burglar_alarm")},
+        name="Alarm",
+        manufacturer="Home Sapiens Assistant",
+        model="Eti/Domo",
+    )
+
+
+@callback
+def async_ensure_alarm_parent_device(hass: HomeAssistant, entry) -> str:
+    """Make sure the parent "Alarm" device exists and return its registry id."""
+    device = dr.async_get(hass).async_get_or_create_from_info(
+        config_entry_id=entry.entry_id,
+        device_info=alarm_device_info(),
+    )
+    return device.id
+
+
+@callback
+def security_inputs_device_info(hass: HomeAssistant, entry) -> dr.ChildDeviceInfo:
+    """ChildDeviceInfo of "Security Inputs", used by sensor, switch, button and text."""
+    return _security_group_device_info(hass, entry, "burglar_alarm_inputs", "Security Inputs")
+
+
+@callback
+def security_outputs_device_info(hass: HomeAssistant, entry) -> dr.ChildDeviceInfo:
+    """ChildDeviceInfo of "Security Outputs", used by binary_sensor."""
+    return _security_group_device_info(hass, entry, "burglar_alarm_outputs", "Security Outputs")
+
+
+@callback
+def security_areas_device_info(hass: HomeAssistant, entry) -> dr.ChildDeviceInfo:
+    """ChildDeviceInfo of "Security Areas", used by sensor."""
+    return _security_group_device_info(hass, entry, "burglar_alarm_areas", "Security Areas")
+
+
+@callback
+def _security_group_device_info(
+    hass: HomeAssistant, entry, identifier: str, name: str
+) -> dr.ChildDeviceInfo:
+    """ChildDeviceInfo of a group of security entities: a child device of "Alarm".
+
+    The identifiers are the ones used before the child devices: on existing
+    installations HA converts the device and keeps its id, name and area.
+    No area is suggested: the security areas are sectors of the central, not rooms.
+    """
+    return dr.ChildDeviceInfo(
+        identifiers={(DOMAIN, identifier)},
+        name=name,
+        parent_device_id=async_ensure_alarm_parent_device(hass, entry),
+    )
+
+
+# ============================================================
 # ===== RESYNC ON RECONNECT =====
 # ============================================================
 
 async def refresh_all_security(gateway):
-    """Resync areas/inputs/outputs/scenarios after a gateway reconnect."""
+    """Resync areas/inputs/outputs/scenarios/diagnostics after a gateway reconnect."""
 
     if _SECURITY_DEVICE is None:
         _LOGGER.debug("SECURITY refresh_all ignored: central not yet discovered")
@@ -262,12 +354,17 @@ async def refresh_all_security(gateway):
         "central_id": central_id
     }, resp_command=None)
 
+    panels_resp = await gateway.tx_command({
+        "appl_msg_type": "sicu",
+        "cmd_name": "sicu_panels_list_req"
+    }, resp_command=None)
+
     updated_count = 0
-    for resp in (areas_resp, inputs_resp, outputs_resp, scenarios_resp):
+    for resp in (areas_resp, inputs_resp, outputs_resp, scenarios_resp, panels_resp):
         if resp and await _SECURITY_DEVICE.update(resp):
             updated_count += 1
 
-    _LOGGER.info("SECURITY refresh_all completed | responses updated=%s/4", updated_count)
+    _LOGGER.info("SECURITY refresh_all completed | responses updated=%s/5", updated_count)
 
 
 # ============================================================
@@ -404,6 +501,37 @@ class SecurityCentral:
             if entry.get("status") in (17, 25)
         ]
 
+    # --- Diagnostics ---
+
+    def is_diagnostic_active(self, key: str) -> bool | None:
+        """Return True if the given diagnostic fault is active, None if not yet known."""
+        extra = self._state.get("extra")
+        if not isinstance(extra, int):
+            return None
+        return bool(extra & CENTRAL_DIAGNOSTIC_FLAGS[key])
+
+    def _set_extra(self, extra: Any) -> None:
+        """Store the diagnostic value of the central and log what changed."""
+        if not isinstance(extra, int) or extra == self._state.get("extra"):
+            return
+
+        self._state["extra"] = extra
+
+        active = [key for key, flag in CENTRAL_DIAGNOSTIC_FLAGS.items() if extra & flag]
+        _LOGGER.info("SECURITY diagnostics changed | extra=%s | active=%s", extra, active)
+
+        known = CENTRAL_NON_DIAGNOSTIC_FLAGS | set(CENTRAL_DIAGNOSTIC_FLAGS.values())
+        unknown = [
+            1 << bit
+            for bit in range(extra.bit_length())
+            if extra & (1 << bit) and (1 << bit) not in known
+        ]
+        if unknown:
+            _LOGGER.warning(
+                "SECURITY unknown diagnostic flags | extra=%s | unknown=%s",
+                extra, unknown,
+            )
+
     # --- Packet updates ---
 
     async def update(self, data: dict[str, Any]) -> bool:
@@ -417,6 +545,12 @@ class SecurityCentral:
 
         if cmd == "sicu_areas_status_ind":
             return self._update_areas(data)
+
+        if cmd == "sicu_event_ind":
+            return self._handle_event(data)
+
+        if cmd == "sicu_panels_list_resp":
+            return self._update_panels(data)
 
         if cmd == "sicu_areas_list_resp":
             _LOGGER.info("SECURITY areas list received (%d items)", len(data.get("array", [])))
@@ -553,9 +687,9 @@ class SecurityCentral:
                 "inputs_num": data.get("inputs_num", self._state["inputs_num"]),
                 "outputs_num": data.get("outputs_num", self._state["outputs_num"]),
                 "scenarios_num": data.get("scenarios_num", self._state["scenarios_num"]),
-                "extra": data.get("extra", self._state["extra"]),
             }
         )
+        self._set_extra(data.get("extra"))
 
         self.available = True
         self._rebuild_snapshot()
@@ -566,6 +700,37 @@ class SecurityCentral:
             self._state.get("central_id"),
             self._state.get("status"),
         )
+        return True
+
+    def _update_panels(self, data: dict[str, Any]) -> bool:
+        """Read the diagnostic value from the panels list, sent only on request."""
+        panels = data.get("array") or []
+        if not panels:
+            return False
+
+        panel = next(
+            (item for item in panels if item.get("central_id") == self.central_id),
+            panels[0],
+        )
+        self._set_extra(panel.get("extra"))
+        self._rebuild_snapshot()
+        return True
+
+    def _handle_event(self, data: dict[str, Any]) -> bool:
+        """Forward a central event to the event entity.
+
+        The text is already in the language of the central: it is passed on as is,
+        only without the blanks the central adds at the end to fill the line.
+        """
+        code = data.get("evCode")
+        text = str(data.get("text") or "").rstrip() or f"evCode {code}"
+        attributes = {
+            "central_time": _parse_event_time(data.get("timestamp")),
+            "event_id": data.get("id"),
+            "event_code": code,
+            "event_channel": data.get("evCh"),
+        }
+        async_dispatcher_send(self._hass, SIGNAL_SECURITY_EVENT, text, attributes)
         return True
 
     def _update_areas(self, data: dict[str, Any]) -> bool:

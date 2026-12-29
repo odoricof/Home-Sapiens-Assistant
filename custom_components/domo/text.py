@@ -28,7 +28,7 @@ from homeassistant.components.text import TextEntity, TextMode
 from homeassistant.const import EntityCategory
 from homeassistant.core import callback
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers.device_registry import ChildDeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity import DeviceInfo
 
@@ -37,6 +37,7 @@ from .platforms.loadsctrl import (
     DomoLoadCtrlMeter,
     LoadCtrlProfileError,
     get_all_loadsctrl_meters,
+    loadsctrl_meter_device_info,
 )
 from .platforms.scenarios import DomoScenarioDevice, get_scenario_device
 from .platforms.scheduler import (
@@ -44,11 +45,18 @@ from .platforms.scheduler import (
     get_all_timers,
     async_set_timer_timetable,
 )
-from .platforms.sicu import get_security_device, CENTRAL_STATUS_MAP, SICU_CODE_LENGTH
+from .platforms.sicu import (
+    CENTRAL_STATUS_MAP,
+    SICU_CODE_LENGTH,
+    alarm_device_info,
+    get_security_device,
+    security_inputs_device_info,
+)
 from .services.i18n import async_get_translated_strings
 from .platforms.thermoregulation import (
     DomoThermostat,
     get_all_thermostats as get_all_thermostats_thermo,
+    thermostat_device_info,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -95,7 +103,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
             "entity_names.profile", "Daily thermal profile (HH:MM-HH:MM=tN,...)"
         )
         profile_entities = [
-            DomoThermostatProfileText(t, entry.entry_id, profile_name) for t in thermostats
+            DomoThermostatProfileText(hass, t, entry.entry_id, profile_name) for t in thermostats
         ]
         async_add_entities(profile_entities)
         _LOGGER.info("Added %d thermal profile text entities", len(profile_entities))
@@ -166,22 +174,13 @@ async def async_setup_entry(hass, entry, async_add_entities):
 
     # --- Security (input bypass code) ---
     if get_security_device() and not hass.data[DOMAIN]["_sicu_input_bypass_text_added"]:
-        burglar_alarm_device = dr.async_get(hass).async_get_device_by_identifier(
-            (DOMAIN, "burglar_alarm"), entry.entry_id
-        )
-        security_inputs_device_info = DeviceInfo(
-            identifiers={(DOMAIN, "burglar_alarm_inputs")},
-            name="Security Inputs",
-            manufacturer="Home Sapiens Assistant",
-            model="Eti/Domo",
-            via_device_id=burglar_alarm_device.id if burglar_alarm_device else None,
-        )
+        inputs_device_info = security_inputs_device_info(hass, entry)
         sicu_input_strings = await async_get_translated_strings(hass, "sicu_entities")
         async_add_entities([
             DomoSicuInputBypassCodeText(
                 entry.entry_id,
                 sicu_input_strings.get("input_bypass.code_name", "CODE - Bypass inputs"),
-                security_inputs_device_info,
+                inputs_device_info,
             )
         ])
         hass.data[DOMAIN]["_sicu_input_bypass_text_added"] = True
@@ -338,13 +337,11 @@ class DomoThermostatProfileText(TextEntity):
     _attr_native_max = 255
     _attr_force_update = True
 
-    def __init__(self, thermostat: DomoThermostat, entry_id: str, name: str):
+    def __init__(self, hass, thermostat: DomoThermostat, entry_id: str, name: str):
         self._thermostat = thermostat
         self._attr_name = name
         self._attr_unique_id = f"domo_thermostat_{thermostat.act_id}_profile_text"
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, f"{entry_id}_climate_{thermostat.unique_id}")},
-        )
+        self._attr_device_info = thermostat_device_info(hass, entry_id, thermostat)
         self._pending_display: str | None = None
         self._attempt_token: int = 0
 
@@ -420,25 +417,6 @@ class DomoThermostatProfileText(TextEntity):
 # ===== LOAD CONTROL (daily energy profile) =====
 # ============================================================
 
-def _loadsctrl_meter_device_info(hass, meter: DomoLoadCtrlMeter, entry_id: str) -> DeviceInfo:
-    """DeviceInfo of the load control manager (e.g. 'General'). Same identifiers
-    used in domo/sensor.py, domo/switch.py and domo/select.py."""
-    device_info = DeviceInfo(
-        identifiers={(DOMAIN, meter.unique_id)},
-        name=meter.name,
-        manufacturer="Home Sapiens Assistant",
-        model="Eti/Domo",
-    )
-
-    parent_device = dr.async_get(hass).async_get_device_by_identifier(
-        (DOMAIN, "loadsctrl_root"), entry_id
-    )
-    if parent_device is not None:
-        device_info.via_device_id = parent_device.id
-
-    return device_info
-
-
 class DomoLoadCtrlProfileText(TextEntity):
     """Time-slot string ('HH:MM-HH:MM=N,...') for the day selected in
     DomoLoadCtrlProfileDaySelect."""
@@ -453,7 +431,7 @@ class DomoLoadCtrlProfileText(TextEntity):
         self._meter = meter
         self._attr_name = name
         self._attr_unique_id = f"{meter.unique_id}_profile_text"
-        self._attr_device_info = _loadsctrl_meter_device_info(hass, meter, entry_id)
+        self._attr_device_info = loadsctrl_meter_device_info(hass, meter, entry_id)
         self._pending_display: str | None = None
         self._attempt_token: int = 0
 
@@ -547,12 +525,7 @@ class DomoSicuActionText(TextEntity):
         self._attr_unique_id = f"{entry_id}_sicu_{action}_code"
         self._attr_name = name
         self._attr_icon = icon
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, "burglar_alarm")},
-            name="Alarm",
-            manufacturer="Home Sapiens Assistant",
-            model="Eti/Domo",
-        )
+        self._attr_device_info = alarm_device_info()
         self._pending_display: str | None = None
         self._attempt_token: int = 0
 
@@ -704,7 +677,7 @@ class DomoSicuInputBypassCodeText(TextEntity):
         "wrong_code": ("input_bypass.wrong_code", "Wrong code"),
     }
 
-    def __init__(self, entry_id: str, name: str, device_info: DeviceInfo):
+    def __init__(self, entry_id: str, name: str, device_info: ChildDeviceInfo):
         self._attr_unique_id = f"{entry_id}_sicu_input_bypass_code"
         self._attr_name = name
         self._attr_device_info = device_info

@@ -2,7 +2,7 @@
 platforms/thermoregulation.py
 
 Entities fed by this file:
-- domo/climate.py : Thermostats
+- domo/climate.py : Thermostats (one child device of "Climate" per thermostat)
 - domo/number.py  : Anti-freeze, thermal differential, T1, T2, T3
 - domo/select.py  : Thermal profile day, algorithm mode, season
 - domo/text.py    : Daily thermal profile
@@ -23,9 +23,17 @@ from datetime import datetime
 import logging
 from typing import Dict, Any, Optional, List
 
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 
-from ..const import SIGNAL_UPDATE_ENTITY
+from ..const import DOMAIN, SIGNAL_UPDATE_ENTITY
+from .zones import (
+    async_fetch_missing_rooms,
+    async_suggest_area,
+    get_room_name,
+    remember_zones_and_rooms,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -304,6 +312,13 @@ def decode_thermal_profile_to_schedule_str(profile_data: str) -> str:
 # ===== THERMOSTAT DISCOVERY =====
 # ============================================================
 
+def _room_key(thermo: Dict[str, Any], floor: Dict[str, Any]) -> Optional[tuple]:
+    """(floor_ind, room_ind) of a thermostat, None if the bus gives no room."""
+    floor_ind = thermo.get("floor_ind", floor.get("floor_ind"))
+    room_ind = thermo.get("room_ind")
+    return None if floor_ind is None or room_ind is None else (floor_ind, room_ind)
+
+
 async def discover_thermostats(gateway):
     """Discovers all available thermostats."""
     _LOGGER.info("THERMOSTATS starting discovery")
@@ -320,6 +335,17 @@ async def discover_thermostats(gateway):
             _LOGGER.error("THERMOSTATS discovery: no response")
             return None
 
+        remember_zones_and_rooms(resp)
+
+        # The thermostat list carries only the number of the room. The names are
+        # normally already known from the list of the lights.
+        await async_fetch_missing_rooms(gateway, {
+            _room_key(thermo, zone)
+            for zone in resp.get("array", [])
+            for thermo in zone.get("array", [])
+            if thermo.get("leaf")
+        } - {None})
+
         thermostats_found = []
         for zone in resp.get("array", []):
             zone_name = zone.get("name")
@@ -330,7 +356,8 @@ async def discover_thermostats(gateway):
                         gateway,
                         thermo,
                         zone_name,
-                        thermo.get("name")
+                        thermo.get("name"),
+                        room_key=_room_key(thermo, zone),
                     )
                     _THERMOSTATS[thermo.get("act_id")] = thermo_obj
                     thermostats_found.append(thermo_obj)
@@ -392,13 +419,122 @@ async def refresh_all_thermostats(gateway):
 
 
 # ============================================================
+# ===== DEVICE HELPERS =====
+# ============================================================
+
+@callback
+def async_ensure_climate_parent_device(hass: HomeAssistant, entry_id: str) -> str:
+    """Make sure the parent "Climate" device exists and return its registry id."""
+    device = dr.async_get(hass).async_get_or_create(
+        config_entry_id=entry_id,
+        identifiers={(DOMAIN, f"{entry_id}_climate")},
+        name="Climate",
+        manufacturer="Home Sapiens Assistant",
+        model="Eti/Domo",
+    )
+    return device.id
+
+
+@callback
+def thermostat_device_info(
+    hass: HomeAssistant, entry_id: str, thermostat: "DomoThermostat"
+) -> dr.ChildDeviceInfo:
+    """ChildDeviceInfo of a thermostat: a child device of "Climate".
+
+    Every entity of a thermostat (domo/climate.py, domo/number.py,
+    domo/select.py, domo/text.py) must use this function: Home Assistant
+    refuses an entity that still declares the same device as a main device.
+
+    The room read from the bus is suggested only for thermostats never seen
+    before: on existing installations the areas chosen by the user must not
+    change. If the room is unknown no area is suggested. The zone becomes the
+    floor of the area, see platforms/zones.py.
+    """
+    info = dr.ChildDeviceInfo(
+        identifiers={(DOMAIN, f"{entry_id}_climate_{thermostat.unique_id}")},
+        name=thermostat.name,
+        parent_device_id=async_ensure_climate_parent_device(hass, entry_id),
+    )
+    known = er.async_get(hass).async_get_entity_id("climate", DOMAIN, thermostat.unique_id)
+    if known is None:
+        async_suggest_area(
+            hass, entry_id, info, thermostat.suggested_area, thermostat.zone
+        )
+    return info
+
+
+@callback
+def async_migrate_thermostat_name_and_area(
+    hass: HomeAssistant, entry_id: str, thermostat: "DomoThermostat"
+) -> None:
+    """Move name and area chosen by the user from the climate entity to its device.
+
+    Runs only once per thermostat, while its entity is still registered with a
+    name of its own (has_entity_name False). Same result as the lights: the
+    entity is the main one of its device and follows its name and area.
+
+    A name or an area already chosen on the device is never overwritten: if it
+    differs from the one of the entity, both are left as they are.
+    """
+    entity_registry = er.async_get(hass)
+    entity_id = entity_registry.async_get_entity_id("climate", DOMAIN, thermostat.unique_id)
+    entity = entity_registry.async_get(entity_id) if entity_id else None
+    if entity is None or entity.has_entity_name:
+        return
+
+    device_registry = dr.async_get(hass)
+    device = device_registry.async_get_or_create_child_from_info(
+        config_entry_id=entry_id,
+        device_info=thermostat_device_info(hass, entry_id, thermostat),
+    )
+    device_name = device.name_by_user or device.name
+    # Home Assistant stores an empty name when it already means "same as the device"
+    own_name = entity.name or None
+
+    different_area = None not in (entity.area_id, device.area_id) and entity.area_id != device.area_id
+    different_name = None not in (own_name, device.name_by_user) and own_name != device.name_by_user
+
+    if different_area or different_name:
+        # The user chose two different values: leave both exactly as they are
+        entity_registry.async_update_entity(
+            entity_id,
+            has_entity_name=True,
+            name=own_name or device_name,
+            original_name=None,
+        )
+        return
+
+    # The entity first: it must not be renamed together with its device
+    entity_registry.async_update_entity(
+        entity_id,
+        has_entity_name=True,
+        name=None,
+        original_name=None,
+        area_id=None,
+    )
+    if entity.area_id is not None and device.area_id is None:
+        device_registry.async_update_child_device(device.id, area_id=entity.area_id)
+    if own_name is not None and own_name != device_name:
+        device_registry.async_update_child_device(device.id, name_by_user=own_name)
+
+    _LOGGER.debug("THERMOSTAT %s: name and area moved to its device", thermostat.name)
+
+
+# ============================================================
 # ===== DOMO THERMOSTAT =====
 # ============================================================
 
 class DomoThermostat:
     """Represents a Domo thermostat and its gateway communication logic."""
 
-    def __init__(self, gateway, thermo_data: Dict[str, Any], zone: str, room: str):
+    def __init__(
+        self,
+        gateway,
+        thermo_data: Dict[str, Any],
+        zone: str,
+        room: str,
+        room_key: Optional[tuple] = None,
+    ):
         """Initializes the thermostat."""
         self._gateway = gateway
 
@@ -413,6 +549,7 @@ class DomoThermostat:
 
         self._zone = zone
         self._room = room
+        self._room_key = room_key
 
         self._hygro = thermo_data.get("hygro")
         self._f3a_window_open: Optional[bool] = None
@@ -461,6 +598,11 @@ class DomoThermostat:
     def room(self) -> str:
         """Returns the room."""
         return self._room
+
+    @property
+    def suggested_area(self) -> Optional[str]:
+        """Returns the name of the room on the bus, or None if unknown."""
+        return get_room_name(self._room_key)
 
     @property
     def current_temperature(self) -> float:

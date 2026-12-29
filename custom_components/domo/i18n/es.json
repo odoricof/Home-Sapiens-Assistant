@@ -56,6 +56,14 @@
       "silence": "CODE - Silenciar sirenas",
       "reset_event_memory": "CODE - Restablecer memoria de eventos"
     },
+    "diagnostic_names": {
+      "mains_power": "Estado alimentación de red de la central",
+      "central_battery": "Estado batería de la central",
+      "central_tamper": "Estado sabotaje de la central",
+      "bus_tamper": "Estado sabotaje de los módulos en BUS",
+      "pstn": "Estado módulo PSTN",
+      "gsm": "Estado módulo GSM/3G"
+    },
     "input_bypass": {
       "switch_name": "Inclusión {name}",
       "code_name": "CODE - Exclusión de entradas",

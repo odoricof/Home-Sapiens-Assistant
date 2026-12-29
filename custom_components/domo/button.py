@@ -25,13 +25,13 @@ from homeassistant.components.button import ButtonEntity
 from homeassistant.const import EntityCategory
 from homeassistant.core import callback
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers.device_registry import ChildDeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect, async_dispatcher_send
 from homeassistant.helpers.entity import DeviceInfo
 
 from .const import DOMAIN, SIGNAL_UPDATE_ENTITY
 from .platforms.scenarios import DomoScenarioDevice, get_scenario_device
-from .platforms.sicu import get_security_device, InputBypassDenied
+from .platforms.sicu import get_security_device, InputBypassDenied, security_inputs_device_info
 from .platforms.thermoregulation import get_all_thermostats
 from .services.i18n import async_get_translated_strings
 from .services.thermo_backup import (
@@ -75,18 +75,9 @@ async def async_setup_entry(hass, entry, async_add_entities):
     # --- Security (bypass open inputs) ---
     security = get_security_device()
     if security:
-        burglar_alarm_device = dr.async_get(hass).async_get_device_by_identifier(
-            (DOMAIN, "burglar_alarm"), entry.entry_id
-        )
-        security_inputs_device_info = DeviceInfo(
-            identifiers={(DOMAIN, "burglar_alarm_inputs")},
-            name="Security Inputs",
-            manufacturer="Home Sapiens Assistant",
-            model="Eti/Domo",
-            via_device_id=burglar_alarm_device.id if burglar_alarm_device else None,
-        )
+        inputs_device_info = security_inputs_device_info(hass, entry)
         async_add_entities([
-            SecurityBypassOpenInputsButton(entry.entry_id, security_inputs_device_info)
+            SecurityBypassOpenInputsButton(entry.entry_id, inputs_device_info)
         ])
         _LOGGER.info("Added button entity for SICU bypass open inputs")
     else:
@@ -335,7 +326,7 @@ class SecurityBypassOpenInputsButton(ButtonEntity):
         "wrong_code": ("input_bypass.wrong_code", "Wrong code"),
     }
 
-    def __init__(self, entry_id: str, device_info: DeviceInfo):
+    def __init__(self, entry_id: str, device_info: ChildDeviceInfo):
         self._attr_unique_id = f"{entry_id}_sicu_bypass_open_inputs"
         self._attr_device_info = device_info
         self._i18n: dict = {}

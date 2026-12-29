@@ -56,6 +56,14 @@
       "silence": "CODE - Sirenen stummschalten",
       "reset_event_memory": "CODE - Ereignisspeicher zurücksetzen"
     },
+    "diagnostic_names": {
+      "mains_power": "Status Netzversorgung der Zentrale",
+      "central_battery": "Status Batterie der Zentrale",
+      "central_tamper": "Status Sabotage der Zentrale",
+      "bus_tamper": "Status Sabotage der BUS-Module",
+      "pstn": "Status PSTN-Modul",
+      "gsm": "Status GSM/3G-Modul"
+    },
     "input_bypass": {
       "switch_name": "Einbeziehung {name}",
       "code_name": "CODE - Ausschluss der Eingänge",

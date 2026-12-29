@@ -29,10 +29,9 @@ from homeassistant.components.alarm_control_panel import (
 )
 from homeassistant.core import callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
-from homeassistant.helpers.entity import DeviceInfo
 
 from .const import DOMAIN, SIGNAL_UPDATE_ENTITY
-from .platforms.sicu import get_security_device
+from .platforms.sicu import alarm_device_info, get_security_device
 from .services.i18n import async_get_translated_strings
 
 _LOGGER = logging.getLogger(__name__)
@@ -87,12 +86,7 @@ class DomoSecurityCentralEntity(AlarmControlPanelEntity):
     @property
     def device_info(self):
         """Return device information."""
-        return DeviceInfo(
-            identifiers={(DOMAIN, "burglar_alarm")},
-            name="Alarm",
-            manufacturer="Home Sapiens Assistant",
-            model="Eti/Domo",
-        )
+        return alarm_device_info()
 
     # ============================================================
     # ===== FEATURE =====

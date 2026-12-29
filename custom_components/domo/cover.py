@@ -25,10 +25,14 @@ from homeassistant.components.cover import (
 )
 from homeassistant.core import callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
-from homeassistant.helpers.entity import DeviceInfo
 
-from .const import DOMAIN, SIGNAL_UPDATE_ENTITY
-from .platforms.openings import DomoOpening, get_all_openings
+from .const import SIGNAL_UPDATE_ENTITY
+from .platforms.openings import (
+    DomoOpening,
+    async_migrate_opening_custom_name,
+    get_all_openings,
+    opening_device_info,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -45,15 +49,10 @@ async def async_setup_entry(hass, entry, async_add_entities):
         _LOGGER.debug("No openings found at this time")
         return
 
-    openings_device_info = DeviceInfo(
-        identifiers={(DOMAIN, f"{entry.entry_id}_openings")},
-        name="Openings",
-        manufacturer="Home Sapiens Assistant",
-        model="Eti/Domo",
-    )
+    for opening in openings:
+        async_migrate_opening_custom_name(hass, entry, opening)
 
-    entities = [DomoCoverEntity(opening, openings_device_info, entry.entry_id)
-                for opening in openings]
+    entities = [DomoCoverEntity(hass, opening, entry) for opening in openings]
     async_add_entities(entities)
 
     _LOGGER.info("Added %d cover entities for motorized openings", len(entities))
@@ -66,13 +65,16 @@ async def async_setup_entry(hass, entry, async_add_entities):
 class DomoCoverEntity(CoverEntity):
     """Cover entity for Domo motorized openings."""
 
-    def __init__(self, opening: DomoOpening, device_info: DeviceInfo, entry_id: str):
+    # Main entity of its own device: it takes the name of the device
+    _attr_has_entity_name = True
+    _attr_name = None
+
+    def __init__(self, hass, opening: DomoOpening, entry):
         """Initialize the cover entity."""
         self._opening = opening
         self._attr_unique_id = opening.unique_id
-        self._attr_name = opening.name
         self._attr_should_poll = False
-        self._attr_device_info = device_info
+        self._attr_device_info = opening_device_info(hass, entry, opening)
 
         if opening.opening_type == 0:
             self._attr_device_class = CoverDeviceClass.SHUTTER

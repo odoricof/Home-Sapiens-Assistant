@@ -42,6 +42,7 @@ SIGNAL_DISCOVERY_NEW = "domo_discovery_new_{}"
 SIGNAL_UPDATE_ENTITY = "domo_update_entity"
 SIGNAL_GATEWAY_ONLINE = "domo_gateway_online"
 SIGNAL_GATEWAY_OFFLINE = "domo_gateway_offline"
+SIGNAL_SECURITY_EVENT = "domo_security_event"
 
 
 # ============================================================
@@ -61,6 +62,7 @@ PLATFORMS = [
     "switch",
     "cover",
     "camera",
+    "event",
     "text",
     "time",
 ]

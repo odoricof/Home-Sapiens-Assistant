@@ -34,18 +34,18 @@ from homeassistant.const import (
 from homeassistant.core import callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv
-from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_platform
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
-from homeassistant.helpers.entity import DeviceInfo
 
-from .const import DOMAIN, SIGNAL_UPDATE_ENTITY
+from .const import SIGNAL_UPDATE_ENTITY
 from .platforms.thermoregulation import (
+    async_migrate_thermostat_name_and_area,
     current_weekday_name,
     DomoThermostat,
     get_all_thermostats,
     PROFILE_DAY_TO_ID,
     PROFILE_ID_TO_DAY,
+    thermostat_device_info,
 )
 from .services.i18n import async_get_translated_strings
 
@@ -82,6 +82,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
 
     entities = []
     for thermostat in thermostats:
+        async_migrate_thermostat_name_and_area(hass, entry.entry_id, thermostat)
         if thermostat.support_fan:
             _LOGGER.info("Fan coil detected: %s -> DomoFancoilClimateEntity entity", thermostat.name)
             entities.append(DomoFancoilClimateEntity(hass, thermostat, entry.entry_id))
@@ -101,6 +102,10 @@ async def async_setup_entry(hass, entry, async_add_entities):
 class DomoClimateEntity(ClimateEntity):
     """Base climate entity for ETI Domo thermostats."""
 
+    # Main entity of its own device: it takes the name of the device
+    _attr_has_entity_name = True
+    _attr_name = None
+
     _unrecorded_attributes = frozenset({"profile_by_day", "thermal_profile_schedule"})
 
     def __init__(self, hass, thermostat: DomoThermostat, entry_id: str):
@@ -110,7 +115,6 @@ class DomoClimateEntity(ClimateEntity):
         self._i18n: dict[str, str] = {}
         
         self._attr_unique_id = thermostat.unique_id
-        self._attr_name = thermostat.name
         self._attr_should_poll = False
 
         self._attr_native_temperature_unit = UnitOfTemperature.CELSIUS
@@ -126,18 +130,9 @@ class DomoClimateEntity(ClimateEntity):
             | ClimateEntityFeature.PRESET_MODE
         )
 
-        climate_root_device = dr.async_get(hass).async_get_device_by_identifier(
-            (DOMAIN, f"{entry_id}_climate"), entry_id
-        )
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, f"{entry_id}_climate_{thermostat.unique_id}")},
-            name=thermostat.name,
-            manufacturer="Home Sapiens Assistant",
-            model="Eti/Domo",
-            via_device_id=climate_root_device.id if climate_root_device else None,
-        )
+        self._attr_device_info = thermostat_device_info(hass, entry_id, thermostat)
 
-        _LOGGER.debug("Created climate entity: %s in room %s", self._attr_name, thermostat.room)
+        _LOGGER.debug("Created climate entity: %s in room %s", thermostat.name, thermostat.room)
 
     @property
     def supported_features(self) -> ClimateEntityFeature:

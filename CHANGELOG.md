@@ -10,6 +10,27 @@
 ---
 # CHANGELOG:
 
+## [2.4.0] - 2026-12-29
+
+> ⚠️ Requires Home Assistant 2026.12.0 or later.
+
+### 🚀 Features
+
+- **Floors and areas** In a new installation, ETI/Domo zones become floors and rooms become Home Assistant areas. Lights, thermostats and shutters are already in the right place, without doing anything by hand.
+- Devices added later on ETI/Domo also receive a name and area. The floor is set only if the area is new. **In existing installations** no floor is created and your areas are not modified. The names you have chosen, the automations and the dashboards stay as they are.
+
+- **Every light, thermostat and shutter is now a device in its own right**, with its own name and its own area, grouped under "Lights", "Climate" and "Openings".
+
+- **Alarm event log** The new "Proxinet Log" entity brings the control panel's event list into Home Assistant.
+
+- **Control panel diagnostics** exposed as binary sensors.
+
+### ✨ Improvements
+
+- Alarm device organization: inputs, outputs and areas are now grouped under "Alarm".
+- Load control device organization: load managers are now grouped under "Controlled loads".
+- Aesthetic improvements to the thermostat scheduler card.
+
 ## [2.3.2] - 2026-12-19
 
 ### ✨ Improvements

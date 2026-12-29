@@ -28,16 +28,16 @@ from homeassistant.components.light import (
 )
 from homeassistant.core import callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
-from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.util.color import color_hsv_to_RGB, color_RGB_to_hsv
 
-from .const import DOMAIN, SIGNAL_UPDATE_ENTITY
+from .const import SIGNAL_UPDATE_ENTITY
 from .platforms.lights import (
     SLIDER_PROFILE_INTENSITY_SATURATION,
     HUE_MIN_SATURATION,
     DomoLight,
+    async_migrate_light_custom_name,
     get_all_lights,
-    rgb_light_device_info,
+    light_device_info,
     rgb_to_slider,
     slider_to_hsv,
 )
@@ -61,6 +61,9 @@ async def async_setup_entry(hass, entry, async_add_entities):
         _LOGGER.debug("No lights found")
         return
 
+    for light in lights:
+        async_migrate_light_custom_name(hass, entry, light)
+
     entities = [DomoLightEntity(hass, light, entry) for light in lights]
     async_add_entities(entities, update_before_add=True)
 
@@ -74,13 +77,16 @@ async def async_setup_entry(hass, entry, async_add_entities):
 class DomoLightEntity(LightEntity):
     """ETI/Domo light entity."""
 
+    # Main entity of its own device: it takes the name of the device
+    _attr_has_entity_name = True
+    _attr_name = None
+
     def __init__(self, hass, light: DomoLight, entry):
         """Initialize the light entity."""
         self.hass = hass
         self._light = light
 
         self._attr_unique_id = light.unique_id
-        self._attr_name = light.name
         self._attr_should_poll = False
         self._last_dimmer_value = 100
 
@@ -98,17 +104,7 @@ class DomoLightEntity(LightEntity):
                 self._hue = h
             _LOGGER.debug("Initialized HSV from RGB %s: %s", light.rgb_color, self._hsv)
 
-        if light.light_type == "rgb":
-            self._attr_device_info = rgb_light_device_info(hass, entry, light)
-        else:
-            self._attr_device_info = DeviceInfo(
-                identifiers={(DOMAIN, f"{entry.entry_id}_lights")},
-                name="Lights",
-                manufacturer="Home Sapiens Assistant",
-                model="Eti/Domo",
-            )
-
-        self._attr_suggested_area = light.room
+        self._attr_device_info = light_device_info(hass, entry, light)
 
         if light.light_type == "DIMMER":
             self._attr_color_mode = ColorMode.BRIGHTNESS
@@ -124,7 +120,7 @@ class DomoLightEntity(LightEntity):
         self._command_ts = 0.0
         self._expected_state = None
 
-        _LOGGER.debug("Created light entity: %s", self._attr_name)
+        _LOGGER.debug("Created light entity: %s", light.name)
 
     @property
     def _alt_profile(self) -> bool:

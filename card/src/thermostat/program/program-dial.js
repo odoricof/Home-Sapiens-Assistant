@@ -55,6 +55,8 @@ export class DomoProgramDial extends LitElement {
     stepMinutes: { type: Number, attribute: "step-minutes" },
     dayLabel: { type: String, attribute: "day-label" },
     season: { type: String, reflect: true },
+    action: { type: String, reflect: true },
+    actionLabel: { type: String, attribute: "action-label" },
     warning: { type: String },
     locked: { type: Boolean },
     highlightHour: { type: Number, attribute: "highlight-hour" },
@@ -144,9 +146,19 @@ export class DomoProgramDial extends LitElement {
     .full3 {
       stroke: var(--lvl3);
     }
+    /* Ora attuale: ombreggiatura neutra; con riscaldamento o raffrescamento in corso prende
+       la tinta arancione o azzurra della ghiera ufficiale. */
+    :host([action="heat"]) {
+      --now-tint: var(--state-climate-heat-color, #ff8100);
+      --now-opacity: 0.14;
+    }
+    :host([action="cool"]) {
+      --now-tint: var(--state-climate-cool-color, #2b9af9);
+      --now-opacity: 0.14;
+    }
     .now {
-      fill: var(--primary-text-color);
-      fill-opacity: 0.12;
+      fill: var(--now-tint, var(--primary-text-color));
+      fill-opacity: var(--now-opacity, 0.12);
       stroke: none;
     }
     .hl-light {
@@ -208,6 +220,40 @@ export class DomoProgramDial extends LitElement {
     }
     .center > * {
       pointer-events: auto;
+    }
+    /* Alone al centro: stessa sfumatura della ghiera ufficiale (radial-gradient 50% 50%, dal colore
+       pieno al centro a trasparente ai bordi), grande come lo slider nativo (il quadrante è 1,121 volte
+       più largo dello slider). Compare solo con riscaldamento o raffrescamento in corso. */
+    :host([action="heat"]) {
+      --glow-color: rgb(255, 111, 34);
+    }
+    :host([action="cool"]) {
+      --glow-color: var(--state-climate-cool-color, #2b9af9);
+    }
+    .glow {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      width: calc(var(--dial-size, 1080px) / 1.1212);
+      height: calc(var(--dial-size, 1080px) / 1.1212);
+      transform: translate(-50%, -50%);
+      border-radius: 50%;
+      background: radial-gradient(50% 50%, var(--glow-color) 0%, transparent 100%);
+      opacity: var(--glow-opacity, 0.15);
+      pointer-events: none;
+    }
+    .center {
+      flex-direction: column;
+      align-items: center;
+      gap: calc(var(--u) * 6);
+    }
+    .actlbl {
+      font-size: calc(var(--u) * 40);
+      font-weight: 500;
+      line-height: calc(var(--u) * 50);
+      color: var(--now-tint, var(--secondary-text-color));
+      white-space: nowrap;
+      pointer-events: none;
     }
     .daybtn {
       padding: calc(var(--u) * 10) calc(var(--u) * 30);
@@ -388,6 +434,7 @@ export class DomoProgramDial extends LitElement {
   render() {
     const runs = this._runs();
     return html`
+      ${this.action ? html`<div class="glow"></div>` : nothing}
       <svg
         class="ringsvg"
         viewBox="-540 -540 1080 1080"
@@ -410,6 +457,9 @@ export class DomoProgramDial extends LitElement {
       </svg>
       ${this.warning ? html`<div class="warn">${this.warning}</div>` : nothing}
       <div class="center">
+        ${this.action && this.actionLabel
+          ? html`<span class="actlbl">${this.actionLabel}</span>`
+          : nothing}
         <button class="daybtn" @click=${() => this._fire("day-open")}>
           <span class="daylbl">${this.dayLabel}</span>
         </button>

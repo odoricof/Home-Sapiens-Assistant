@@ -56,6 +56,14 @@
       "silence": "CODE - Отключить сирены",
       "reset_event_memory": "CODE - Сброс памяти событий"
     },
+    "diagnostic_names": {
+      "mains_power": "Состояние сетевого питания централи",
+      "central_battery": "Состояние батареи централи",
+      "central_tamper": "Состояние вскрытия централи",
+      "bus_tamper": "Состояние вскрытия модулей на шине BUS",
+      "pstn": "Состояние модуля PSTN",
+      "gsm": "Состояние модуля GSM/3G"
+    },
     "input_bypass": {
       "switch_name": "Включение {name}",
       "code_name": "CODE - Исключение зон",

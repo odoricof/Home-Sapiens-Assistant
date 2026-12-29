@@ -1,4 +1,5 @@
 {
+  "entity": {"binary_sensor": {"central_diagnostic": {"state": {"off": "OK", "on": "FAIL"}}}},
   "config": {
     "step": {
       "user": {

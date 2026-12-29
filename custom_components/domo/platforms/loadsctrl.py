@@ -27,9 +27,11 @@ from datetime import datetime
 import logging
 from typing import Any
 
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 
-from ..const import SIGNAL_DISCOVERY_NEW, SIGNAL_UPDATE_ENTITY
+from ..const import DOMAIN, SIGNAL_DISCOVERY_NEW, SIGNAL_UPDATE_ENTITY
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -606,6 +608,47 @@ def get_loadsctrl_meter(meter_id: int) -> DomoLoadCtrlMeter | None:
 
 def get_loadsctrl_relay(relay_id: int) -> DomoLoadCtrlRelay | None:
     return _LOADCTRL_RELAYS.get(relay_id)
+
+
+# ============================================================
+# ===== DEVICES =====
+# ============================================================
+
+def loadsctrl_root_device_info() -> dr.DeviceInfo:
+    """DeviceInfo of "Controlled loads", the parent of the load control managers."""
+    return dr.DeviceInfo(
+        identifiers={(DOMAIN, "loadsctrl_root")},
+        name="Controlled loads",
+        manufacturer="Home Sapiens Assistant",
+        model="Eti/Domo",
+    )
+
+
+@callback
+def async_ensure_loadsctrl_parent_device(hass: HomeAssistant, entry_id: str) -> str:
+    """Make sure the parent "Controlled loads" device exists and return its registry id."""
+    device = dr.async_get(hass).async_get_or_create_from_info(
+        config_entry_id=entry_id,
+        device_info=loadsctrl_root_device_info(),
+    )
+    return device.id
+
+
+@callback
+def loadsctrl_meter_device_info(
+    hass: HomeAssistant, meter: DomoLoadCtrlMeter, entry_id: str
+) -> dr.ChildDeviceInfo:
+    """ChildDeviceInfo of a load control manager (e.g. 'Generale'), used by number,
+    select, switch and text.
+
+    The identifiers are the ones used before the child devices: on existing
+    installations HA converts the device and keeps its id, name and area.
+    """
+    return dr.ChildDeviceInfo(
+        identifiers={(DOMAIN, meter.unique_id)},
+        name=meter.name,
+        parent_device_id=async_ensure_loadsctrl_parent_device(hass, entry_id),
+    )
 
 
 # ============================================================

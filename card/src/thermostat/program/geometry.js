@@ -9,15 +9,12 @@ export const RING_W = 72;
 export const R = [256, 256, 328, 400, 472];
 // Le ore stanno subito dentro la fascia T1.
 export const LABEL_R = 228;
-// Colori dei livelli: tutti e tre uguali, l'arancione (inverno) o l'azzurro (estate) della ghiera
-// ufficiale al 50%, come la ghiera a temperatura raggiunta (senza alone acceso). Il livello si legge
-// dall'anello (T1 dentro, T3 fuori) e dalle etichette. Il componente imposta season="summer" per l'estate.
+// Colori dei livelli: tutti e tre uguali, il verde della ghiera ufficiale in modalità automatica
+// al 50%, come la ghiera a temperatura raggiunta (senza alone acceso). Il verde vale sempre, in
+// qualsiasi modalità. Il livello si legge dall'anello (T1 dentro, T3 fuori) e dalle etichette.
 export const LEVEL_COLORS = css`
   :host {
-    --season: var(--state-climate-heat-color, #ff8100);
-  }
-  :host([season="summer"]) {
-    --season: var(--state-climate-cool-color, #2b9af9);
+    --season: var(--state-climate-auto-color, #4caf50);
   }
   :host {
     --lvl1: color-mix(in srgb, var(--season) 50%, transparent);
