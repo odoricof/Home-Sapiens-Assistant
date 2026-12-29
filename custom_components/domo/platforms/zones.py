@@ -34,10 +34,7 @@ from homeassistant.helpers.normalized_name_base_registry import normalize_name
 
 _LOGGER = logging.getLogger(__name__)
 
-# {floor_ind: zone name}
 _ZONES: dict[int, str] = {}
-
-# {(floor_ind, room_ind): room name}. The numbers are the same for every platform.
 _ROOMS: dict[tuple[int, int], str] = {}
 
 
@@ -51,11 +48,8 @@ def _clean(name: str | None) -> str:
 
 
 def remember_zones_and_rooms(resp: dict[str, Any]) -> None:
-    """Store the names carried by a "nested_..._list_req" response.
+    """Store the names carried by a "nested_..._list_req" response."""
 
-    Lights and openings are listed as zone > room > device. Thermostats are
-    listed as zone > thermostat, so they only give the names of the zones.
-    """
     for zone in resp.get("array") or []:
         floor_ind = zone.get("floor_ind")
         if floor_ind is None:
@@ -76,10 +70,8 @@ def _remember_room(floor_ind: int | None, room: dict[str, Any]) -> None:
 
 
 async def async_fetch_missing_rooms(gateway, wanted: set[tuple[int, int]]) -> None:
-    """Ask the gateway for its room list if a wanted room has no name yet.
+    """Ask the gateway for its room list if a wanted room has no name yet."""
 
-    Never raises: a room without a name must not block the discovery.
-    """
     if wanted <= _ROOMS.keys():
         return
 
@@ -100,12 +92,8 @@ def get_room_name(room_key: tuple[int, int] | None) -> str | None:
 
 
 def _area_name(room: str, zone: str) -> str:
-    """Return the name of the area for a room.
+    """Return the area name of a room, with the zone if the name is taken."""
 
-    Home Assistant does not allow two areas with the same name. If a room with
-    the same name exists in another zone, the one created first on ETI Domo
-    keeps its name and the others become "room (zone)".
-    """
     same_name = [
         (room_ind, floor_ind)
         for (floor_ind, room_ind), name in _ROOMS.items()
@@ -131,13 +119,7 @@ def async_suggest_area(
     room: str | None,
     zone: str | None,
 ) -> None:
-    """Suggest the room as area of a new device and put a new area on its floor.
-
-    Call it only for devices never seen before. Home Assistant has no suggested
-    floor, so the floor is set here, once, and only on an area that did not
-    exist and that this device has just created. Areas already present are never
-    changed, even without a floor: they belong to the user.
-    """
+    """Suggest the area of a new device. Existing areas are never changed."""
     room, zone = _clean(room), _clean(zone)
     if not room:
         return
@@ -148,8 +130,6 @@ def async_suggest_area(
     if not zone or areas.async_get_area_by_name(area_name):
         return
 
-    # Home Assistant creates the area together with the device. A device that was
-    # deleted and comes back keeps its old area: in that case no area is created.
     dr.async_get(hass).async_get_or_create_child_from_info(
         config_entry_id=entry_id, device_info=info
     )
